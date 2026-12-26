@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Light by day; values-night switches the parent so the WebView reports prefers-color-scheme: dark. -->
+    <style name="Theme.TuniSmart" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/ts_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+    </style>
+    <color name="ts_bg">#F3F4F5</color>
+    <color name="ts_green">#36C184</color>
+</resources>

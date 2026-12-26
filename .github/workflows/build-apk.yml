@@ -28,7 +28,21 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Restore the signing key (optional)
+        env:
+          TS_KEYSTORE_B64: ${{ secrets.TS_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$TS_KEYSTORE_B64" ]; then
+            printf '%s' "$TS_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/tunismart.p12"
+            echo "TS_KEYSTORE_FILE=$RUNNER_TEMP/tunismart.p12" >> "$GITHUB_ENV"
+            echo "Signing with the household's stable key: this APK installs over the previous one."
+          else
+            echo "::warning::No TS_KEYSTORE_B64 secret. This APK has a throw-away key and cannot be installed over a previous build (see README)."
+          fi
+
       - name: Build APK
+        env:
+          TS_KEYSTORE_PASSWORD: ${{ secrets.TS_KEYSTORE_PASSWORD }}
         run: gradle --no-daemon assembleDebug --stacktrace --info
 
       - name: Upload APK

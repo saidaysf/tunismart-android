@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>TuniSmart</title>
+<style>html,body{margin:0;height:100%;background:#f3f4f5;font:15px system-ui,sans-serif;color:#8d9096;display:grid;place-items:center}@media(prefers-color-scheme:dark){html,body{background:#1b1b1e}}</style>
+</head>
+<body>
+<div>Updating TuniSmart…</div>
+<script>
+/* Runs once, on the old file:// origin, to hand the previous versions' saved data to the new app.
+   The old data is left untouched. */
+(function () {
+  var out = {};
+  function read(key) { try { var v = localStorage.getItem(key); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
+  var v1 = read('tunismart_ai_pwa_ezzahra_v1'), v2 = read('tunismart_v2');
+  if (v1) out.v1 = v1;
+  if (v2) out.v2 = v2;
+  var json = out.v1 || out.v2 ? JSON.stringify(out) : '';
+  if (window.TuniSmartNative && TuniSmartNative.legacyDone) TuniSmartNative.legacyDone(json);
+})();
+</script>
+</body>
+</html>

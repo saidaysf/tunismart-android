@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Launcher icon for Android 6–7 (no adaptive icons): green rounded square with the cart. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M24,6h60a18,18 0,0 1,18 18v60a18,18 0,0 1,-18 18h-60a18,18 0,0 1,-18 -18v-60a18,18 0,0 1,18 -18z"
+        android:fillColor="#36C184" />
+    <group android:scaleX="2.6" android:scaleY="2.6" android:translateX="22.8" android:translateY="22.8">
+        <path android:pathData="M3,4h2.2l2.3,11h10.2l2,-7.5H6.4"
+            android:strokeColor="#FFFFFF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
+        <path android:pathData="M8.1,19a1.4,1.4 0,1 0,2.8 0a1.4,1.4 0,1 0,-2.8 0z M15.1,19a1.4,1.4 0,1 0,2.8 0a1.4,1.4 0,1 0,-2.8 0z"
+            android:fillColor="#FFFFFF" />
+    </group>
+</vector>
