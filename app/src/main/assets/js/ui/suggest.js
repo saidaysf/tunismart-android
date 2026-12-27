@@ -75,6 +75,14 @@
     var cls = p.verdict === 'genuine' || p.verdict === 'verified' ? 'green' : (p.verdict === 'not-a-deal' || p.verdict === 'risky') ? 'red' : 'warn';
     return '<span class="chip ' + cls + '">' + esc(p.label) + '</span>';
   }
+  /** A promotion's label without the validity the status chip already gives: "Verified promotion · until 29 Dec" and
+      "Promo −10% · until 29 Dec" make "Promo −10%"; another wording ("Fri only · … · until 26 Dec") is kept. */
+  function promoLabelBeside(label, statusLabel) {
+    var l = String(label || ''), s = String(statusLabel || ''), i = l.lastIndexOf(' \u00b7 ');
+    if (i <= 0) return l;
+    var tail = l.slice(i);
+    return s.length > tail.length && s.slice(s.length - tail.length) === tail ? l.slice(0, i) : l;
+  }
   function remoteAllowed(url) {
     var m = /^https:\/\/([^\/?#:]+)/i.exec(String(url || ''));
     return !!(m && REMOTE_HOSTS[m[1].toLowerCase()]);
@@ -90,7 +98,7 @@
     var sub = [r.brand, r.variant, r.sizeLabel, r.loose ? '' : r.unitPriceLabel].filter(function (x) { return x; }).join(' · ');
     var chips = '';
     if (r.statusLabel) chips += '<span class="chip ' + chipClass(r.statusKind) + '">' + esc(r.statusLabel) + '</span>';
-    chips += promoChip(r.promo);
+    chips += promoChip(r.promo && r.promo.label && r.statusLabel ? Object.assign({}, r.promo, { label: promoLabelBeside(r.promo.label, r.statusLabel) }) : r.promo);
     var right = '';
     if (r.priceLabel) right = '<b>' + esc(r.priceLabel) + '</b>' + (r.sellerName ? '<small>' + esc(r.sellerName) + '</small>' : '');
     else if (r.kind === 'off') right = '<small>Open Food Facts</small>';
@@ -239,29 +247,48 @@
       UI.toast('Already at home: ' + stockText(s) + ' of ' + res.product.name, res.merged ? null : 'Remove', res.merged ? null : function () { A().removeItem(res.item.id); });
       if (!res.merged) st.stockToast = { itemId: res.item.id, at: Date.now() };
     } else if (res.merged) UI.toast(label + ' was already on the list \u2014 quantity updated');
-    else if (res.checking) UI.toast('Checking prices for ' + label + '\u2026');
+    else if (res.checking && pricesRead()) UI.toast('Checking prices for ' + label + '\u2026');
     else UI.toast('Added ' + label);
   }
+  /** (B4) Some source reads prices on this phone (Settings › Online prices): with none, nothing is checked or said. */
+  function pricesRead() { var PF = TS.pricefeed; return !PF || typeof PF.anyOn !== 'function' || !!PF.anyOn(); }
   function sellerName(id) { var s = id ? S().get('sellers', id) : null; return s ? s.name : String(id || ''); }
+  /** "9.900 DT (5.500 DT/L)": the price, then its unit price (a price per pack: the price alone) — as the item sheet says it. */
+  function priceText(b) {
+    var u = b.unitLabel && !/\/pack$/.test(String(b.unitLabel)) ? String(b.unitLabel) : '';
+    return U.dt(b.price) + (u ? ' (' + u + ')' : '');
+  }
+  /** A website that refused this check (summary.refused): "MG refused automated checks (next try after 10:31)". */
+  function refusedText(r) {
+    if (r.why === 'slow') return r.name + ' asked us to slow down' + (r.next ? ' until ' + r.next : '');
+    return r.name + ' refused automated checks' + (r.next ? ' (next try after ' + r.next + ')' : '');
+  }
   /** What the price check found, with "See" opening the item's sheet. */
   function checkedText(summary, res) {
     var label = labelOf(res);
     // (integration) a check that failed hands back null (track A2a): said, after "Checking prices for …", never left hanging
     if (!summary) return res && res.product ? 'Could not check the prices of ' + label + ' — try again from its sheet' : '';
-    var shops = Number(summary.shops) || 0, promos = Number(summary.promos) || 0, b = summary.best;
+    // (B4) every source switched off on this phone: no check ran, so nothing is said
+    if (summary.off) return '';
+    var shops = Number(summary.shops) || 0, promos = Number(summary.promos) || 0, b = summary.best, c = summary.card;
     if (shops > 0) {
       // (integration) the best price keeps its status, as the item sheet's check says it: an indicative website price (MG) is
-      // never read as a shop's current price — "best 19.990 DT at MG (Website price · indicative)"
+      // never read as a shop's current price — "best 19.990 DT (11.106 DT/L) at MG (Website price · indicative)"
       var bestSt = b && b.statusLabel ? String(b.statusLabel).replace(/ \u00b7 checked [^\u00b7]*$/, '') : '';
       return label + ': ' + shops + ' shop' + (shops === 1 ? '' : 's') + (promos ? ' \u00b7 ' + promos + ' promotion' + (promos === 1 ? '' : 's') : '') +
-        (b && b.price > 0 ? ' \u00b7 best ' + U.dt(b.price) + (b.sellerId ? ' at ' + sellerName(b.sellerId) : '') + (bestSt ? ' (' + bestSt + ')' : '') : '');
+        (b && b.price > 0 ? ' \u00b7 best ' + priceText(b) + (b.sellerId ? ' at ' + sellerName(b.sellerId) : '') + (bestSt ? ' (' + bestSt + ')' : '') : '') +
+        // (B1) a card price the household has not confirmed ("We qualify") is told apart, never as the best price
+        (c && c.price > 0 ? ' \u00b7 with ' + (c.condition || 'a card or minimum spend') + ': ' + priceText(c) + (c.sellerId ? ' at ' + sellerName(c.sellerId) : '') : '');
     }
     // A check that could not run is not "no price": offline, or shops that did not answer, are said as such.
     var failed = Array.isArray(summary.failed) ? summary.failed.filter(function (f) { return f && f.result; }) : [];
     if (failed.length && failed.every(function (f) { return f.result === 'offline'; })) return 'Prices for ' + label + ' not checked \u2014 no connection';
     var blocked = (summary.blocked || []).map(sellerName).filter(function (x) { return x; });
     if (failed.length) return 'No online price found for ' + label + ' \u2014 some shops could not be checked now, try again later';
-    return 'No online price for ' + label + ' yet' + (blocked.length ? ' \u2014 ' + blocked.join(', ') + ' cannot be read automatically' : ' \u2014 add one you saw');
+    // (C1, C2) a website that refused the check says so, with when it is asked again — never "try again in a moment"
+    var parts = (Array.isArray(summary.refused) ? summary.refused : []).filter(function (r) { return r && r.name; }).map(refusedText);
+    if (blocked.length) parts.push(blocked.join(', ') + ' cannot be read automatically');
+    return 'No online price for ' + label + ' yet \u2014 ' + (parts.length ? parts.join('; ') : 'add one you saw');
   }
   function checkedToast(summary, res) {
     var text = checkedText(summary, res);
@@ -386,7 +413,7 @@
     isOpen: function () { return !!st.open; },
     /** For tests and integration: the rows on screen, the segment, picking a row, the line helpers. */
     _state: function () { return st; },
-    _pick: pick,
+    _pick: pick, _rowHtml: rowHtml,
     segments: segments, segmentAt: segmentAt, withoutSegment: withoutSegment, checkedText: checkedText, labelOf: labelOf
   };
   function close() {

@@ -80,7 +80,8 @@
     return ctx.request(url(Q_FLYERS, 'CatalogList', V_FLYERS), { accept: 'json', maxBytes: JSON_MAX, transport: 'native' }).then(function (r) {
       if (r.error === 'native-only' || r.error === 'offline' || r.error === 'budget' || r.error === 'busy') return { result: r.error };
       c.flyersAt = now;
-      if (!r.ok) { c.flyersError = TS.net && TS.net.blockedBy(r) ? 'blocked' : (r.error || 'http_' + r.status); ctx.setCache(c); return { result: 'error' }; }
+      // (C2) a challenge page, a 429 / 503, or the phone app's back-off after one: a refusal, asked again the next day
+      if (!r.ok) { c.flyersError = F().util.refusal(r, 'carrefour') ? 'blocked' : (r.error || 'http_' + r.status); ctx.setCache(c); return { result: 'error' }; }
       var list = null;
       try { list = parseFlyers(JSON.parse(String(r.body || '').replace(/^\uFEFF/, ''))); } catch (e) { list = null; }
       if (!list) { c.flyersError = 'bad_json'; ctx.setCache(c); return { result: 'error' }; }
@@ -95,8 +96,9 @@
   }
   function branches(ctx) {
     return ctx.request(url(Q_STORES, '', '{}'), { accept: 'json', maxBytes: JSON_MAX, transport: 'native' }).then(function (r) {
-      if (!r.ok) return [];
-      try { return { list: parseStores(JSON.parse(String(r.body || '').replace(/^\uFEFF/, ''))) || [] }; } catch (e) { return []; }
+      // (F1) why a list could not be read; a list read but empty is an empty list
+      if (!r.ok) return { error: F().util.failureOf(r, 'carrefour') };
+      try { return { list: parseStores(JSON.parse(String(r.body || '').replace(/^\uFEFF/, ''))) || [] }; } catch (e) { return { error: 'error' }; }
     });
   }
 

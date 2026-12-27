@@ -6,13 +6,15 @@
              | 'official' (the retailer's own published price) | 'online' (published, but indicative or undated) | 'community' (Open Prices),
      promo: null | { kind: 'discount'|'multibuy'|'bxgy'|'second'|'conditional', refPrice, multiQty, multiPrice, buy, get, pct, condition, expires,
                      met (conditional only: the household has the card / reaches the minimum),
-                     validFrom (first day), days ([0..6], 0 = Sunday: valid those weekdays only), loyalty, minQty, text },
+                     validFrom (first day), days ([0..6], 0 = Sunday: valid those weekdays only), loyalty, minQty, text,
+                     refFrom ('pct': refPrice worked out by a connector from the price and a published percentage) },
      quality (1 basic, 2 standard, 3 premium), ingredients, note, by, createdAt, editedAt, editedBy,
      online checks also write: feed, retailer, title, url, checkedAt (ISO time; date = its local day), sku, barcode, regularPrice,
      validFrom / validTo ('YYYY-MM-DD', inclusive, the local — Tunisian — day), indicative }
    An offer whose price does not come straight from its latest record carries `derived`:
      'regular-after-promo' (the promotion ended: the shelf price, or the tag's regular price), 'previous-regular' (an older regular
-     record of the same pack) or 'not-qualified' (a card / minimum-spend price the household has not confirmed: costed at the regular price). */
+     record of the same pack) or 'not-qualified' (a card / minimum-spend price the household has not confirmed: costed at the regular price;
+     a regular price the connector worked out from a percentage is then an estimate, status.workedOut: never current, never verified). */
 (function (root) {
   'use strict';
   var TS = root.TS = root.TS || {};
@@ -253,6 +255,12 @@
       return mkStatus('online', age, 'Website price' + (rec.indicative ? ' · indicative' : '') + ' · ' + checkedText(checked, now), Object.assign(extra, { indicative: !!rec.indicative }));
     }
     if (!to && checkDays > OFFICIAL_FRESH_DAYS) return mkStatus('historical', age, 'Old price · ' + checkedText(checked, now), extra);
+    // (B1) a card / minimum-spend price the household has not confirmed ("We qualify": promo.met) is the shop's official price
+    // for those who qualify — never a "Verified promotion" for this household; its days stay in the other chips
+    if (promoActive(rec, now, category) && rec.promo.kind === 'conditional' && !rec.promo.met) {
+      var pc = rec.promo;
+      return mkStatus('official', age, 'Official price · ' + (pc.loyalty ? 'with the ' + pc.loyalty : 'only with ' + (conditionText(pc.condition) || 'a card or minimum spend')), extra);
+    }
     if (promoActive(rec, now, category)) return mkStatus('official', age, 'Verified promotion · ' + promoUntil(rec, now), Object.assign(extra, { promoVerified: true }));
     // A published reduced or card price (the record's price is the promotion's own) whose promotion does not apply today — a
     // day a single-day offer does not run, or after the promotion's end: not today's price. "Not active today" until its next
@@ -286,6 +294,15 @@
       current: kind === 'verified' || kind === 'receipt' || kind === 'user',
       label: labels[kind] + (kind === 'estimate' ? '' : ' · ' + U.ageLabel(age))
     };
+  }
+  /** (B2) A normal price the shop never published, worked out from its card price and percentage (3.100 DT at −18.5 % →
+      3.804 DT): an estimate ("≈ Normal price · worked out from the −18.5% Aziza card price"), never current. */
+  function workedOutStatus(rec, ref, now) {
+    var age = U.daysBetween(rec.date || rec.createdAt || now, now || new Date()), p = rec.promo || {};
+    var pct = ref > 0 ? Math.round((1 - U.num(rec.price, 0) / ref) * 1000) / 10 : 0;
+    return { kind: 'estimate', ageDays: age < 0 ? 0 : age, weight: WEIGHT.estimate, current: false, workedOut: true,
+      label: '≈ Normal price · worked out from the ' + (pct > 0 ? '\u2212' + pct + '% ' : '') + (p.loyalty ? p.loyalty + ' price' : 'card price'),
+      source: rec.source, feed: rec.feed || null, checkedAt: rec.checkedAt || null };
   }
   /** A regular price known only from a reduced-price tag ("was 7.000"): a claim by the shop, never an observation. */
   function claimStatus(rec, now) {
@@ -337,8 +354,14 @@
     var shelf = observedRegular(latest);
     if (shelf) return toOffer(asRegular(latest, shelf), now, category, derived);
     var ref = U.num(p.refPrice, 0);
-    // A card / minimum-spend label shows the price everyone else pays: a real shelf price.
-    if (p.kind === 'conditional' && ref > 0) return toOffer(asRegular(latest, ref), now, category, derived);
+    // A card / minimum-spend label shows the price everyone else pays: a real shelf price — unless the connector worked it
+    // out from the card price and its percentage (refFrom 'pct', B2): then an estimate, "≈", never current nor verified.
+    // (This status is what the plan, the budget, the promotion check and the scenarios read: the one place that decides.)
+    if (p.kind === 'conditional' && ref > 0) {
+      var reg = toOffer(asRegular(latest, ref), now, category, derived);
+      if (p.refFrom === 'pct' && FEED_SOURCES[latest.source]) reg.status = workedOutStatus(latest, ref, now);
+      return reg;
+    }
     var prev = older.filter(function (r) { return observedRegular(r); })[0];
     if (prev) return toOffer(prev.promo && prev.promo.kind ? asRegular(prev, observedRegular(prev)) : prev, now, category, why === 'not-qualified' ? derived : 'previous-regular');
     if (p.kind === 'discount' && ref > 0) {

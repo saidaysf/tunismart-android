@@ -294,6 +294,7 @@ test('json() and text(): a BOM is removed; failures carry a code', async () => {
   assert.deepEqual(await codeOf(NET.json('https://btoc.azizacdn.com/x')), ['http', 404, null]);
   fetchAnswer = () => ({ status: 403, body: fixture('carrefour-waf-403.html'), headers: { 'content-type': 'text/html' } });
   assert.deepEqual(await codeOf(NET.json('https://btoc.azizacdn.com/x')), ['blocked', 403, 'waf']);
+  fresh(); // (fix C1) that challenge page backs Aziza's group off for 30 min: a new start for the next code
   fetchAnswer = null;
   assert.deepEqual(await codeOf(NET.json('https://btoc.azizacdn.com/x')), ['network', 0, null]);
   assert.deepEqual(await codeOf(NET.json('https://mg.tn/x')), ['native-only', 0, null]);

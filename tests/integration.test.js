@@ -444,7 +444,7 @@ test('B: the picker reads the extract only when it opens (not at start, not in T
   assert.equal(st.status, 'OpenStreetMap: 5 shops within 6 km (copy saved in the app, data of 27 Dec 2026)', 'the bakery 9 km and the Carrefour 12 km away are not counted');
   assert.match(elOf('branchList').innerHTML, /<p class="small muted b-attr">© OpenStreetMap contributors \(ODbL\) · data of 27 Dec 2026<\/p>$/);
   assert.match(H.sheet.html, /<p class="small muted b-live">“Find shops near home” looks online for newer shops: it sends your home’s area \(its position rounded to about 1 km\) to overpass-api\.de/);
-  assert.equal(S.get('sellers', 'aziza').branch.id, 'osm_n101', 'the chains get their nearest branch from it');
+  assert.equal(TS.trip.branchOf(S.get('sellers', 'aziza')).id, 'osm_n101', 'the chains get their nearest branch from it');
   click('branch-open', {});
   await tick();
   assert.equal(bundleReads.n, 1, 'read once');

@@ -42,7 +42,9 @@
     return 'checked ' + day(U.isoDate(d));
   }
   function validityChip(d) {
-    if (d.verdict === 'upcoming') return '<span class="chip">from ' + esc(day(d.upcomingFrom)) + '</span>';
+    // A promotion that has not started: its first day is said once, by its status chip ("Not active yet · from …") or else
+    // by its reason ("From … — not active yet").
+    if (d.verdict === 'upcoming') return '';
     if (!d.validTo) return '';
     if (d.validToAssumed) return '<span class="chip">end date not known</span>';
     if (d.daysLeft === 0) return '<span class="chip warn">last day today</span>';
@@ -74,13 +76,35 @@
   /** A promotion not counted (fake, not needed, card not confirmed, not started): with the reason. */
   function dimRow(d, mark, m) {
     var review = d.verdict === 'conditional' && d.recId ? ' <button class="linkbtn" data-action="price-edit" data-id="' + esc(d.recId) + '">We qualify? Edit the price</button>' : '';
+    var why = String(d.reason || d.text || '');
+    // (not started: the status chip already gives the first day — "From 30 Dec — " is not said again)
+    if (d.verdict === 'upcoming' && d.status && d.status.kind === 'upcoming' && /^From [^—]+ — /.test(why)) why = why.replace(/^From [^—]+ — /, '');
     return '<div class="deal dim"><span class="deal-rank">' + mark + '</span><div class="deal-body">' + titleBtn(d, m) +
-      '<p>' + (d.offer ? '<span class="muted">' + esc(d.offer) + '</span> — ' : '') + esc(d.reason || d.text) + review + '</p>' +
+      '<p>' + (d.offer ? '<span class="muted">' + esc(d.offer) + '</span> — ' : '') + esc(why) + review + '</p>' +
       '<div class="chips">' + sourceChip(d, m) + validityChip(d) + '</div></div></div>';
   }
-  function shopBox(b, m) {
+  /** (A1) A shop's verdict weighs its deals alone; the plan above weighs the whole list. Where the two would read differently,
+      the plan's choice is said: it stops there anyway (for its other items too), or it buys those items elsewhere. */
+  function planNote(b, deals, plan, m) {
+    if (!plan || !plan.stops) return '';
+    var at = {}, n = 0;
+    plan.stops.forEach(function (st) { (st.lines || []).forEach(function (l) { at[l.itemId] = st.sellerId; if (st.sellerId === b.sellerId) n++; }); });
+    var worth = !!(b.verdict && b.verdict.worth);
+    if (n && !worth) return ' The plan above stops there anyway, for ' + plural(n, 'item') + '.';
+    if (n || !worth) return '';
+    var where = [], k = 0;
+    deals.forEach(function (d) {
+      var x = d.sellerId === b.sellerId && d.itemId ? at[d.itemId] : null;
+      if (!x || x === b.sellerId) return;
+      k++;
+      if (where.indexOf(x) === -1) where.push(x);
+    });
+    return ' The plan above does not stop there' + (k ? ': it buys ' + (k === b.deals ? (k === 1 ? 'that item' : 'those items') : k + ' of them') + ' at ' +
+      where.map(function (x) { return shop(m, x); }).join(' and ') : '') + '.';
+  }
+  function shopBox(b, m, note) {
     var cls = b.trip && b.trip.walking ? 'walk' : b.verdict && b.verdict.worth ? 'good' : 'bad';
-    return '<div class="deal-shop ' + cls + '"><b>' + esc(shop(m, b.sellerId)) + ': ' + plural(b.deals, 'deal') + ' = ' + money(b.saving) + '</b>' + esc(b.verdict ? b.verdict.text : '') +
+    return '<div class="deal-shop ' + cls + '"><b>' + esc(shop(m, b.sellerId)) + ': ' + plural(b.deals, 'deal') + ' = ' + money(b.saving) + '</b>' + esc(b.verdict ? b.verdict.text : '') + esc(note || '') +
       (canPickBranch() ? ' <button class="linkbtn" data-action="deal-branch" data-seller="' + esc(b.sellerId) + '">Choose the branch</button>' : '') + '</div>';
   }
 
@@ -94,7 +118,9 @@
     if (!ev || (!ev.deals.length && !ev.ignored.length && !ev.upcoming.length)) return '';
     var m = sellersOf(s), checked = checkedText(ev.checkedAt);
     var h = '<div class="card deals"><div class="row between"><b>Deals for your list</b>' + (checked ? '<span class="small muted">' + esc(checked) + '</span>' : '') + '</div>' +
-      '<p class="small muted deal-intro">' + (ev.deals.length ? plural(ev.watched, 'item') + ' checked against the prices of ' + plural(ev.shops, 'shop') + '. Ranked by money saved on what you need.'
+      // (the order of TS.promos: the money saved, weighed as spec §4 asks — promos.scoreOf)
+      '<p class="small muted deal-intro">' + (ev.deals.length ? plural(ev.watched, 'item') + ' checked against the prices of ' + plural(ev.shops, 'shop') +
+        '. Ranked by money saved, weighed by the discount, essentials, your list, other deals at the same shop, expiry and how sure the saving is.'
         : 'No promotion saves money on this list right now.') + '</p>';
     h += ev.deals.slice(0, TOP).map(function (d, i) { return dealRow(d, i, m); }).join('');
     var rest = ev.deals.slice(TOP), parts = [];
@@ -109,7 +135,7 @@
         ev.upcoming.map(function (d) { return dimRow(d, '↗', m); }).join('') + '</details>';
     }
     var usual = (ev.byShop || []).filter(function (b) { return b.usual; })[0];
-    h += (ev.byShop || []).filter(function (b) { return !b.usual; }).slice(0, MAX_SHOPS).map(function (b) { return shopBox(b, m); }).join('');
+    h += (ev.byShop || []).filter(function (b) { return !b.usual; }).slice(0, MAX_SHOPS).map(function (b) { return shopBox(b, m, planNote(b, ev.deals, plan, m)); }).join('');
     if (usual) h += '<p class="small muted deal-usual">At ' + esc(shop(m, usual.sellerId)) + ', your usual shop: ' + plural(usual.deals, 'deal') + ' = ' + money(usual.saving) + ' — no extra trip.</p>';
     return h + '</div>';
   }
@@ -123,17 +149,23 @@
     var list = TS.scenarios.compare(s, plan.listId, plan);
     if (!list || list.length < 2) return '';
     var walking = list.some(function (x) { return x.extra && x.extra.walking; });
+    // "Goods": each way's goods without travel (the Plan's "Estimated total" above adds the travel); its travel and net are
+    // compared with the usual trip.
     var h = '<details class="more scn-list"><summary>' + list.length + ' ways to buy this list</summary>' +
-      '<p class="small muted scn-mode">' + (walking ? 'On foot' : 'Travel by ' + esc(list[0].extra && list[0].extra.mode ? list[0].extra.mode : 'car')) + ' · same items in each, priced as recorded</p>';
+      '<p class="small muted scn-mode">' + (walking ? 'On foot' : 'Travel by ' + esc(list[0].extra && list[0].extra.mode ? list[0].extra.mode : 'car')) + ' · same items in each, priced as recorded · ' +
+        (walking ? 'the walk: compared with your usual trip' : 'travel and net: compared with your usual trip') + '</p>';
     list.forEach(function (sc, i) {
       var other = sc.key !== 'usual';
-      // A saving worked out from a total that rests on estimated or older prices (this way's or the usual shop's) is "≈" too.
+      // A saving worked out from a total that rests on estimated or older prices (this way's or the usual shop's) is "≈" too,
+      // and says how much of it rests on verified prices — none included.
       var ap = sc.approx || list[0].approx ? '≈ ' : '';
+      var sure = sc.verifiedItems ? ' (' + money(sc.verifiedSaving) + ' on verified prices)' : ap && sc.saving > 0 ? ' (none on verified prices)' : '';
+      var sub = (sc.plan ? 'the plan above' : '') + (sc.plan && sc.sub ? ' · ' : '') + (sc.sub || '');
       h += '<div class="scn' + (sc.best ? ' best' : '') + '"><div class="row between"><b>' + (i + 1) + ' · ' + esc(sc.title) + '</b>' + (sc.best ? '<span class="chip green">best</span>' : '') + '</div>' +
-        (sc.sub ? '<div class="small muted">' + esc(sc.sub) + '</div>' : '') +
-        '<div class="scn-num">Total <strong>' + (sc.approx ? '≈ ' : '') + money(sc.total) + '</strong>' +
+        (sub ? '<div class="small muted">' + esc(sub) + '</div>' : '') +
+        '<div class="scn-num">Goods <strong>' + (sc.approx ? '≈ ' : '') + money(sc.total) + '</strong>' +
         (other ? ' · ' + (sc.saving >= 0 ? 'saves ' + ap + money(sc.saving) : 'costs ' + ap + money(-sc.saving) + ' more') +
-          (sc.verifiedItems ? ' (' + money(sc.verifiedSaving) + ' on verified prices)' : '') + ' · ' + esc(sc.extra.text) +
+          sure + ' · ' + esc(sc.extra.text) +
           (sc.extra.walking ? '' : ' · <strong>net ' + ap + (sc.net >= 0 ? '+' : '−') + money(Math.abs(sc.net)) + '</strong>') : '') +
         ' · ' + plural(sc.stops, 'stop') + '</div></div>';
     });

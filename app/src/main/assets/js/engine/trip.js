@@ -54,10 +54,21 @@
     return 2 * EARTH_KM * Math.asin(Math.min(1, Math.sqrt(h)));
   }
 
-  /** Where a shop is: its chosen branch (chains), else its own place (single shops). Online shops are never a stop. */
+  /** The branch a chain shop uses: the household's own pick (seller.branch), else the nearest one chosen automatically
+      (seller.autoBranch: a field of its own, so that an automatic choice synced from one phone never replaces a branch picked
+      on the other — B3), else none. A branch marked auto in seller.branch (written before autoBranch existed) is used only
+      while autoBranch is not set (null included). */
+  function branchOf(seller) {
+    if (!seller) return null;
+    var b = seller.branch;
+    if (b && !b.auto) return b;
+    if (seller.autoBranch !== undefined) return seller.autoBranch || null;
+    return b || null;
+  }
+  /** Where a shop is: its branch (chains, branchOf), else its own place (single shops). Online shops are never a stop. */
   function pointOf(seller) {
     if (!seller || seller.type === 'online') return null;
-    var b = seller.branch, g = seller.geo, p;
+    var b = branchOf(seller), g = seller.geo, p;
     if (b && (p = pointFrom(b))) return { lat: p.lat, lng: p.lng, label: b.name || seller.name || '', source: b.source || 'user', auto: !!b.auto, id: b.id || null, kind: 'branch' };
     if (g && (p = pointFrom(g))) return { lat: p.lat, lng: p.lng, label: seller.name || g.address || '', source: g.source || 'user', auto: false, id: null, kind: 'geo' };
     return null;
@@ -161,7 +172,7 @@
     if (x === null || x === undefined) return null;
     if (typeof x === 'string') { var s = byId[x]; return { id: x, seller: s || null, point: s ? pointOf(s) : null, online: !!(s && s.type === 'online') }; }
     var p = pointFrom(x);
-    if (p && x.type === undefined && x.branch === undefined && x.geo === undefined) return { id: x.sellerId || x.id || null, seller: x.sellerId ? byId[x.sellerId] || null : null, point: p, online: false };
+    if (p && x.type === undefined && x.branch === undefined && x.autoBranch === undefined && x.geo === undefined) return { id: x.sellerId || x.id || null, seller: x.sellerId ? byId[x.sellerId] || null : null, point: p, online: false };
     return { id: x.id || null, seller: x, point: pointOf(x), online: x.type === 'online' };
   }
 
@@ -302,7 +313,7 @@
 
   var api = {
     DEFAULTS: DEFAULTS, THRESHOLDS: THRESHOLDS, LEGACY_THRESHOLD: LEGACY_THRESHOLD, HEAVY_KG: HEAVY_KG, MODE_LABEL: MODE_LABEL, FUEL: FUEL,
-    pointFrom: pointFrom, distanceKm: distanceKm, pointOf: pointOf, homeOf: homeOf, threshold: threshold, settings: settings, perKmOf: perKmOf,
+    pointFrom: pointFrom, distanceKm: distanceKm, branchOf: branchOf, pointOf: pointOf, homeOf: homeOf, threshold: threshold, settings: settings, perKmOf: perKmOf,
     context: context, extra: extra, travel: travel, tour: tour, heavyKg: heavyKg, verdict: verdict, officialFuel: officialFuel
   };
   TS.trip = api;

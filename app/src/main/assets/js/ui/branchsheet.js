@@ -230,7 +230,12 @@
       else if (r.error === 'offline') parts.push(name + ': offline — showing what is saved on this phone');
       else if (r.error === 'too-soon') parts.push(name + ': just asked — try again in a few seconds');
       else if (r.error === 'no-home') { if (force) parts.push('Set your home first: shops are looked up around it'); }
-      else if (r.error !== 'not-available' && r.error !== 'unknown source') parts.push(name + ': could not be read now (' + r.error + ')');
+      // (F1) a list read with no usable branch in it is not a list that could not be read; why it was not read, in words
+      else if (r.error === 'empty') parts.push(name + ': read ' + when(r.fetchedAt || Date.now()) + ', no usable branch in it');
+      else if (r.error === 'off') parts.push(name + ': not read — switched off in Settings › Online prices');
+      else if (r.error === 'native-only') parts.push(name + ': read only in the Android app');
+      else if (r.error === 'blocked') parts.push(name + ': not read — the website refused automated reading');
+      else if (r.error !== 'not-available' && r.error !== 'unknown source') parts.push(name + ': could not be read now — try again later');
     });
     return parts.join(' · ');
   }
@@ -388,5 +393,5 @@
     qTimer = setTimeout(function () { st.q = t.value || ''; redrawList(st); }, 200);
   });
 
-  TS.branchsheet = { open: open, openInMaps: openInMaps, stash: stash, takeDraft: takeDraft, state: function () { return cur; } };
+  TS.branchsheet = { open: open, openInMaps: openInMaps, stash: stash, takeDraft: takeDraft, state: function () { return cur; }, _statusText: statusText };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

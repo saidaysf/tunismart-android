@@ -1,7 +1,8 @@
 /* TuniSmart — network requests for the price feeds (platform.md §1.7).
    Two paths: the phone app's native reader (TS.bridge → TuniSmartNative.fetchText) for allowlisted sources that send no
    CORS headers, and fetch() for sources that do (Aziza, Open Prices), the browser preview and the Node tests.
-   Polite on both paths: one pace per retailer group, back-off when a site asks for it (429/503), size caps, timeouts,
+   Polite on both paths: one pace per retailer group, back-off when a site asks for it (429/503) or answers with a
+   challenge page (30 min, as the phone app does; while it runs, requests answer rate_limited), size caps, timeouts,
    no cookies, no credentials, no headers beyond Accept and Accept-Language (and the form type of an allowed POST).
    request() never rejects. */
 (function (root) {
@@ -11,6 +12,7 @@
   var DEFAULT_TIMEOUT = 25000, MAX_TIMEOUT = 30000, MAX_BYTES = 2097152, MAX_POST_BODY = 16384;
   var MAX_WAIT = 60000; // a group already booked this far ahead answers 'busy' (no backlog behind typing)
   var BACKOFF_MIN = 30000, BACKOFF_MAX = 6 * 3600000;
+  var BLOCKED_MS = 30 * 60000; // after a challenge page read with fetch(): as long as the phone app waits (NativeFetcher.BLOCKED_MS)
   var ACCEPT = { json: 'application/json', html: 'text/html,application/xhtml+xml', text: 'text/plain,*/*;q=0.5' };
   var LANG = 'fr-TN,fr;q=0.9,ar-TN;q=0.8,en;q=0.6';
   var FORWARDED = ['content-type', 'content-language', 'date', 'last-modified', 'etag', 'cache-control', 'expires', 'age',
@@ -31,6 +33,7 @@
   };
 
   var nextSlot = {}, blockedUntil = {}, policyCache = { raw: null, parsed: null };
+  var why = {}; // group → 'blocked' (a challenge page) | 'slow' (429 / 503): the reason of its last back-off
   var clock = {
     now: function () { return Date.now(); },
     sleep: function (ms) { return ms > 0 ? new Promise(function (r) { setTimeout(r, ms); }) : Promise.resolve(); }
@@ -102,11 +105,19 @@
     if (/^\d+$/.test(s)) return Number(s) * 1000;
     return s ? 120000 : 0; // a date counts as 2 minutes (platform.md §1.5)
   }
-  function noteStatus(group, status, headers) {
+  /** Back off after an answer that asks for it: 429 / 503 for its Retry-After (30 s … 6 h); a site's challenge page read
+      with fetch() for 30 minutes (C1: the phone app does the same for its own reads, so they are only noted here). */
+  function noteStatus(group, r) {
+    var status = r.status, until = 0;
     if (status === 429 || status === 503) {
-      var ms = Math.min(BACKOFF_MAX, Math.max(BACKOFF_MIN, retryAfterMs(headers && headers['retry-after'])));
-      blockedUntil[group] = clock.now() + ms;
+      until = clock.now() + Math.min(BACKOFF_MAX, Math.max(BACKOFF_MIN, retryAfterMs(r.headers && r.headers['retry-after'])));
+      why[group] = 'slow';
     }
+    if (blockedBy(r)) {
+      if (r.via === 'fetch') until = Math.max(until, clock.now() + BLOCKED_MS);
+      why[group] = 'blocked';
+    }
+    if (until > (blockedUntil[group] || 0)) blockedUntil[group] = until;
   }
 
   function result(fields) {
@@ -222,7 +233,7 @@
         if (navOffline()) return result({ url: url, error: 'offline', via: via });
         return (via === 'native' ? viaNative(url, o, clock.now()) : viaFetch(url, o, clock.now()));
       }).then(function (r) {
-        noteStatus(rule.group, r.status, r.headers);
+        noteStatus(rule.group, r);
         return r;
       }, function () { return result({ url: url, error: 'error', via: via }); });
     } catch (e) {
@@ -280,10 +291,16 @@
     var p = policy();
     return Math.max(blockedUntil[group] || 0, (p && p.blockedUntil && Number(p.blockedUntil[group])) || 0);
   }
+  /** A group's back-off while it runs: { until (epoch ms), why: 'blocked' (a challenge page; also when only the phone app
+      knows why) | 'slow' (429 / 503) }, else null. */
+  function backoffOf(group) {
+    var until = blockedUntilOf(group);
+    return until > clock.now() ? { until: until, why: why[group] || 'blocked' } : null;
+  }
 
   var api = {
     request: request, json: json, text: text, online: online, nativeHosts: nativeHosts, canNative: canNative,
-    blockedBy: blockedBy, blockedUntil: blockedUntilOf, hostOf: hostOf,
+    blockedBy: blockedBy, blockedUntil: blockedUntilOf, backoff: backoffOf, hostOf: hostOf,
     /** The hosts this module knows ({ host: { group, minIntervalMs, transport } }): the source registry that the
         Java allowlist and the CSP connect-src must agree with. */
     hosts: function () {
@@ -299,7 +316,7 @@
     _forceOnline: null,
     /** Tests: forget paces, back-offs and the cached policy; optionally replace the clock { now, sleep }. */
     _reset: function (c) {
-      nextSlot = {}; blockedUntil = {}; policyCache = { raw: null, parsed: null };
+      nextSlot = {}; blockedUntil = {}; why = {}; policyCache = { raw: null, parsed: null };
       if (c) { if (c.now) clock.now = c.now; if (c.sleep) clock.sleep = c.sleep; }
     }
   };

@@ -127,9 +127,16 @@
     return ctx.request(SEARCH_URL, { method: 'POST', source: 'mg-search', body: searchBody(q), accept: 'json', maxBytes: JSON_MAX, transport: 'native' }).then(function (r) {
       var entry = { at: now, q: q, items: [], result: 'ok' };
       if (!r.ok) {
-        var blocked = TS.net && TS.net.blockedBy(r);
-        var res = blocked ? 'blocked' : (r.error === 'native-only' ? 'native-only' : r.error === 'offline' ? 'offline' : r.error === 'busy' || r.error === 'rate_limited' || r.error === 'budget' ? 'busy' : 'error');
-        var note = res === 'native-only' ? 'Only readable in the phone app' : res === 'blocked' ? 'MG’s website refused the check' : res === 'busy' ? 'Too many checks — try again in a moment' : 'MG’s website could not be read';
+        // (C2) MG refused: its challenge page, a 429 / 503, or the phone app holding the request back meanwhile (30 min after
+        // a challenge, the Retry-After of a 429) — "no price online", with the next try, never "try again in a moment".
+        // Only a challenge page is MG's own answer, kept a day as before; the others are asked again after the wait.
+        var ref = F().util.refusal(r, 'mg');
+        if (ref) {
+          if (TS.net && TS.net.blockedBy(r)) { entry.result = 'blocked'; entry.note = 'MG’s website refused automated checks'; save(ctx, product.id, entry); }
+          return { result: 'blocked', items: [], note: F().util.refusalNote('MG’s website', ref, now), extra: F().util.refusalExtra(ref) };
+        }
+        var res = r.error === 'native-only' ? 'native-only' : r.error === 'offline' ? 'offline' : r.error === 'busy' || r.error === 'budget' ? 'busy' : 'error';
+        var note = res === 'native-only' ? 'Only readable in the phone app' : res === 'busy' ? 'Too many checks — try again in a moment' : 'MG’s website could not be read';
         if (res === 'native-only' || res === 'busy' || res === 'offline') return { result: res, items: [], note: note };
         entry.result = res; entry.note = note;
         save(ctx, product.id, entry);
@@ -147,6 +154,8 @@
     var c = shallow(ctx.cache());
     var map = shallow(c.byProduct);
     map[productId] = entry;
+    // (C4) an answer older than a day is never used again (lookup, itemsOf): not kept either
+    Object.keys(map).forEach(function (k) { if (!map[k] || ctx.now - (map[k].at || 0) >= CACHE_MS) delete map[k]; });
     var keys = Object.keys(map).sort(function (a, b) { return (map[a].at || 0) - (map[b].at || 0); });
     while (keys.length > KEEP_PRODUCTS) delete map[keys.shift()];
     c.byProduct = map;
@@ -164,8 +173,9 @@
   }
   function branches(ctx) {
     return ctx.request(STORES_URL, { accept: 'json', maxBytes: 262144, transport: 'native' }).then(function (r) {
-      if (!r.ok) return [];
-      try { return { list: parseStores(JSON.parse(String(r.body || '').replace(/^\uFEFF/, ''))), asOf: '2023' }; } catch (e) { return []; }
+      // (F1) why a list could not be read; a list read but empty is an empty list
+      if (!r.ok) return { error: F().util.failureOf(r, 'mg') };
+      try { return { list: parseStores(JSON.parse(String(r.body || '').replace(/^\uFEFF/, ''))), asOf: '2023' }; } catch (e) { return { error: 'error' }; }
     });
   }
 

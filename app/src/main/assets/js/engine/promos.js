@@ -692,6 +692,9 @@
         reason: d.reason, saving: d.saving, lines: checkLines(d, sellers), deal: d };
     });
     var best = rows.filter(function (d) { return d.counted; })[0], ended = null;
+    // (F4) A promotion the shop publishes reads "Verified promotion" on its price: when it saves nothing counted on what the
+    // household needs, the check says that it is real, and why it saves nothing (its own reason).
+    var real = best ? null : rows.filter(function (d) { return !d.counted && d.verdict !== 'upcoming' && d.reason && d.status && d.status.promoVerified; })[0] || null;
     var rejected = c.rejected.filter(function (x) { return x.productId === productId; });
     // (integration) With no price recorded at all there is nothing to compare: no verdict, no text (the item sheet then shows
     // no "Promotion check"). Promotions the household's choices rule out are said as such, never as "no promotion".
@@ -710,7 +713,9 @@
       text: !rows.length ? (rejected.length ? (rejected.length === 1 ? 'One promotion is' : rejected.length + ' promotions are') + ' ruled out by your choices for this product.'
         : ended ? 'The last promotion recorded ended on ' + P.dayLabel(ended) + '.' : recorded ? 'No promotion on the prices recorded for this product.' : '')
         : best ? 'Best: ' + best.title + ' at ' + shopName(sellers, best.sellerId) + ' saves ' + dt2(best.saving) + '.'
-        : 'No promotion here saves money on what you need.' };
+        : 'No promotion here saves money on what you need.' + (real ? ' ' + shopName(sellers, real.sellerId) + '’s promotion is real (published by the shop), but ' +
+          (real.verdict === 'fake' || real.verdict === 'unneeded' ? 'it saves nothing on what you need: ' : 'no saving on what you need can be counted: ') +
+          real.reason.charAt(0).toLowerCase() + real.reason.slice(1) : '') };
   }
 
   var api = {

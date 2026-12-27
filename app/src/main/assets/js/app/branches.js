@@ -3,7 +3,8 @@
    loaded only when the branch picker opens; no request), and from Overpass only on a tap on "Find shops near home" (cached
    a week per area) — and the household's own pins. Chain shops stay one seller each (carrefour, aziza…) with the branch used for distances and
    favourite branches; single shops (a butcher, the souk…) get their own place (`geo`). Caches are local meta: never
-   synced, never in backups. Writes to sellers and the household go through the store (automatic ones keep their stamp). */
+   synced, never in backups. Writes to sellers and the household go through the store (automatic ones keep their stamp).
+   The household's pick is `branch`; the nearest branch chosen automatically is `autoBranch` (B3: never `branch`). */
 (function (root) {
   'use strict';
   var TS = root.TS = root.TS || {};
@@ -285,6 +286,8 @@
 
   // ---------- household data ----------
   function sellersAll() { var S = store(); return S ? S.all('sellers') : []; }
+  /** The branch a chain shop uses (TS.trip.branchOf): the household's pick (branch), else the automatic one (autoBranch). */
+  function chosenOf(s) { var T = trip(); return T && T.branchOf ? T.branchOf(s) : (s && s.branch) || null; }
   function homeNow() {
     var S = store(), T = trip();
     if (!S || !T) return null;
@@ -344,7 +347,8 @@
       var g = s.geo && trip() && trip().pointFrom(s.geo);
       if (g && !chain) own.push({ id: 'seller_' + s.id, retailer: null, sellerId: s.id, name: s.name, address: s.geo.address || '', lat: g.lat, lng: g.lng, hours: '', source: s.geo.source || 'user', ref: s.geo.ref || '', local: true, type: s.type });
       var keep = function (b) { var n = normBranch(b, b && b.source); if (n) { if (!n.retailer && chain) n.retailer = chain; if (n.source === 'user') own.push(n); else { n.copy = true; copies.push(n); } } };
-      if (s.branch) keep(s.branch);
+      var cb = chosenOf(s);
+      if (cb) keep(cb);
       (s.favBranches || []).forEach(keep);
     });
     var all = [];
@@ -377,7 +381,8 @@
       var ch = chainOfSeller(s);
       var fix = function (b) { var n = normBranch(b, b && b.source); if (n && !n.retailer && ch) n.retailer = ch; if (n) n.auto = !!b.auto; return n; };
       favs[s.id] = (s.favBranches || []).map(fix).filter(Boolean);
-      chosen[s.id] = s.branch ? fix(s.branch) : null;
+      var cb = chosenOf(s);
+      chosen[s.id] = cb ? fix(cb) : null;
     });
     var rows = merged().filter(function (b) {
       if (chain) return b.retailer === chain;
@@ -609,13 +614,16 @@
     var cur = (S.household() || {}).transport || {};
     var fields = { transport: Object.assign({}, cur, { home: null }) };
     if (A && A.updateHousehold) A.updateHousehold(fields); else S.patch('household', 'main', fields);
-    sellersAll().forEach(function (s) { if (s.branch && s.branch.auto) S.patch('sellers', s.id, { branch: null }, { keepStamp: true }); });
+    // (B3: in autoBranch only — a branch the household picked, on this phone or another, is never touched)
+    sellersAll().forEach(function (s) { var cb = chosenOf(s); if (cb && cb.auto) S.patch('sellers', s.id, { autoBranch: null }, { keepStamp: true }); });
     S.setMeta('branchCache.osm', { entries: {} });
     return true;
   }
   /** For each chain shop without the household's own choice (the shop standing for the whole chain, not one the household
-      named after a branch): the nearest known branch within 15 km of home, marked auto (written with keepStamp; replaced
-      as soon as the household picks one). Returns the number of shops changed. */
+      named after a branch): the nearest known branch within 15 km of home, marked auto (written with keepStamp; the
+      household's pick wins as soon as there is one). Written in autoBranch, never in branch (B3): sync merges a record field
+      by field, so an automatic choice made on this phone never replaces a branch picked on another one. Returns the number
+      of shops changed. */
   function autoNearest() {
     var S = store(), T = trip(), home = homeNow();
     if (!S || !T || !home) return 0;
@@ -624,8 +632,9 @@
       if (s.disabled || s.type === 'online') return;
       var chain = chainOfSeller(s);
       if (!chain || (s.branch && !s.branch.auto)) return;
+      var cur = chosenOf(s);
       if (!genericChainSeller(s, chain)) { // one branch the household named itself: never placed automatically
-        if (s.branch && s.branch.auto) { S.patch('sellers', s.id, { branch: null }, { keepStamp: true }); n++; }
+        if (cur && cur.auto) { S.patch('sellers', s.id, { autoBranch: null }, { keepStamp: true }); n++; }
         return;
       }
       var best = null;
@@ -635,9 +644,9 @@
         if (d !== null && d <= AUTO_MAX_KM && (!best || d < best.d - 1e-9)) best = { b: b, d: d };
       });
       if (best) {
-        if (s.branch && s.branch.auto && sameShop(s.branch, best.b) && s.branch.lat === best.b.lat && s.branch.lng === best.b.lng) return;
-        S.patch('sellers', s.id, { branch: branchDoc(best.b, true) }, { keepStamp: true }); n++;
-      } else if (s.branch && s.branch.auto) { S.patch('sellers', s.id, { branch: null }, { keepStamp: true }); n++; }
+        if (cur && cur.auto && sameShop(cur, best.b) && cur.lat === best.b.lat && cur.lng === best.b.lng) return;
+        S.patch('sellers', s.id, { autoBranch: branchDoc(best.b, true) }, { keepStamp: true }); n++;
+      } else if (cur && cur.auto) { S.patch('sellers', s.id, { autoBranch: null }, { keepStamp: true }); n++; }
     });
     return n;
   }
@@ -650,7 +659,7 @@
     var T = trip(), p = T ? T.pointOf(s) : null, home = homeNow(), chain = chainOfSeller(s);
     if (!p) return { kind: null, name: '', auto: false, km: null, text: chain ? 'branch not chosen' : 'not placed on the map' };
     var km = home ? T.distanceKm(home, p) : null, branch = p.kind === 'branch';
-    var name = branch ? String(s.branch.name || chainName(chain) || s.name) : '';
+    var name = branch ? String((chosenOf(s) || {}).name || chainName(chain) || s.name) : '';
     var parts = [branch ? name + (p.auto ? ' (nearest)' : '') : 'placed on the map'];
     if (km !== null) parts.push(U.round(km, 1).toFixed(1) + ' km from home');
     return { kind: branch ? 'branch' : 'place', name: name, auto: !!p.auto, km: km, text: parts.join(' · ') };

@@ -99,6 +99,21 @@
     return /^https:\/\/(btoc|int01)\.azizacdn\.com\/[A-Za-z0-9_\-.\/%]+$/.test(v) ? v : '';
   }
 
+  /** (fix A2) Ids of the food group's categories (515 is "ALIMENTAIRE"), and of the hygiene and non-food groups' (622 is
+      "NON ALIMENTAIRE", the heading of both). */
+  var FOOD_IDS = {}, NONFOOD_IDS = { '622': 1 };
+  GROUPS.forEach(function (g) { g.ids.split(',').forEach(function (id) { (g.id === 'food' ? FOOD_IDS : NONFOOD_IDS)[id] = 1; }); });
+  /** (fix A2) Does Aziza sell the article as food? true / false from its category ids — a food one wins, as for a tuna
+      filed under "MAISON ET CUISINE" too — or else from its category's name; null when neither says (then the matcher
+      judges by the words only). Passed to the matcher as item.food: a hair oil sold as non-food is never "Huile". */
+  function shopFood(raw) {
+    var ids = String(raw.category_ids === null || raw.category_ids === undefined ? '' : raw.category_ids).split(',').map(function (s) { return s.trim(); });
+    if (ids.some(function (id) { return FOOD_IDS[id] === 1; })) return true;
+    if (ids.some(function (id) { return NONFOOD_IDS[id] === 1; })) return false;
+    var n = U.norm(String(raw.category_name || ''));
+    return n === 'alimentaire' ? true : n === 'non alimentaire' ? false : null;
+  }
+
   /** One catalogue article → cache item (null when unusable). */
   function parseItem(raw, cat, fetchedAt) {
     if (!raw || typeof raw !== 'object') return null;
@@ -126,7 +141,8 @@
     var regular = pct ? U.round(price / (1 - pct / 100), 3) : null;
     var card = String(raw.type || '').toLowerCase() === 'azizamobile';
     var promo = card ? { kind: 'conditional', condition: 'Aziza card', loyalty: 'Aziza card' } : { kind: 'discount' };
-    if (regular) promo.refPrice = regular;
+    // (B2) worked out from the percentage: Aziza publishes the price and the percentage, never the normal price itself
+    if (regular) { promo.refPrice = regular; promo.refFrom = 'pct'; }
     promo.validFrom = validFrom;
     promo.expires = validTo;
     if (days) promo.days = days;
@@ -141,6 +157,8 @@
     };
     if (size && size.packQty > 0) { it.packQty = size.packQty; it.packUnit = size.packUnit; if (size.uses) it.uses = size.uses; }
     if (truthy(raw.khallili)) it.noAuto = true; // a reservation scheme (deposit), not a shelf price
+    var food = shopFood(raw);
+    if (food !== null) it.food = food;
     return it;
   }
   /** One answer of the weekly list → { items, total, pages }. */
@@ -195,13 +213,15 @@
   }
   /** Read the missing article groups of a catalogue (cache entry w). */
   function fillWeek(ctx, w) {
-    var seq = Promise.resolve(), now = ctx.now;
+    var seq = Promise.resolve(), now = ctx.now, stop = false;
     if (complete(w) && !w.items.length && now - (w.fetchedAt || 0) >= ITEMS_RETRY_MS) w.groups = {}; // empty: try again later
     GROUPS.forEach(function (g) {
       if (w.groups && typeof w.groups[g.id] === 'number') return;
       seq = seq.then(function () {
+        if (stop) return null;
         return ctx.request(itemsUrl(w, g), { accept: 'json', maxBytes: JSON_MAX }).then(function (r) {
-          if (!r.ok) { w.error = r.error || ('http_' + r.status); w.errorAt = now; return; }
+          // (C1) a refusal, or a request that failed on the way, ends the reading: the other groups wait for the next try
+          if (!r.ok) { w.error = F().util.refusal(r, 'aziza') ? 'blocked' : r.error || ('http_' + r.status); w.errorAt = now; stop = w.error === 'blocked' || !!r.error; return; }
           var parsed = null;
           try { parsed = parseItems(JSON.parse(String(r.body || '').replace(/^\uFEFF/, '')), w, now); } catch (e) { parsed = null; }
           if (!parsed) { w.error = 'bad_json'; w.errorAt = now; return; }
@@ -235,7 +255,7 @@
     if (needList) {
       step = ctx.request(listUrl(now), { accept: 'json', maxBytes: JSON_MAX }).then(function (r) {
         c.listAt = now;
-        if (!r.ok) { c.listError = TS.net && TS.net.blockedBy(r) ? 'blocked' : (r.error || 'http_' + r.status); return; }
+        if (!r.ok) { c.listError = F().util.refusal(r, 'aziza') ? 'blocked' : (r.error || 'http_' + r.status); return; }
         var list;
         try { list = parseCatalogues(JSON.parse(String(r.body || '').replace(/^\uFEFF/, ''))); } catch (e) { list = null; }
         if (!list) { c.listError = 'bad_json'; return; }
@@ -275,24 +295,31 @@
   function lookup(product, ctx) {
     var c = ctx.cache(), today = ctx.today;
     var cur = currentOf(c, today);
+    // (C1) Aziza's website refused the catalogue (a challenge page, or the back-off after one): said so, with the next try
+    function refused() {
+      var b = TS.net && TS.net.backoff ? TS.net.backoff('aziza') : null, ref = { why: b ? b.why : 'blocked', until: b ? b.until : 0 };
+      return Promise.resolve({ result: 'blocked', items: [], note: F().util.refusalNote('Aziza’s website', ref, ctx.now), extra: F().util.refusalExtra(ref) });
+    }
     if (!cur) {
-      if (c.listError) return Promise.resolve({ result: c.listError === 'blocked' ? 'blocked' : 'error', items: [], note: 'Aziza’s catalogue could not be read' });
+      if (c.listError === 'blocked') return refused();
+      if (c.listError) return Promise.resolve({ result: 'error', items: [], note: 'Aziza’s catalogue could not be read' });
       return Promise.resolve({ result: 'not-found', items: [], note: 'No current Aziza catalogue' });
     }
-    if (!complete(cur) && !cur.items.length) return Promise.resolve({ result: 'error', items: [], note: 'Aziza’s catalogue could not be read' });
+    if (!complete(cur) && !cur.items.length) return cur.error === 'blocked' ? refused() : Promise.resolve({ result: 'error', items: [], note: 'Aziza’s catalogue could not be read' });
     var note = complete(cur) ? '' : 'Part of Aziza’s catalogue could not be read.';
     if (complete(cur) && !cur.items.length) note = 'Aziza’s catalogue is empty this week.';
     var cands = ctx.match(product, itemsOf(c, today));
     var AUTO = TS.match ? TS.match.AUTO : 0.8;
     var ean = c.ean || {};
     var need = cands.filter(function (x) { return x.match.score >= AUTO && !Object.prototype.hasOwnProperty.call(ean, x.item.sku); }).slice(0, DETAILS_PER_LOOKUP);
-    var found = {};
+    var found = {}, stop = false;
     var seq = Promise.resolve();
     need.forEach(function (x) {
       seq = seq.then(function () {
-        if (ctx.budgetLeft() <= 0) return null;
+        if (stop || ctx.budgetLeft() <= 0) return null;
         return ctx.request(detailUrl(x.item.sku), { accept: 'json', maxBytes: 65536 }).then(function (r) {
-          if (!r.ok) return;
+          // (C1) a refusal, or a request that failed on the way: no other detail now (the EANs are asked again later)
+          if (!r.ok) { if (r.error || F().util.refusal(r, 'aziza')) stop = true; return; }
           var e;
           try { e = parseDetail(JSON.parse(String(r.body || '').replace(/^\uFEFF/, ''))); } catch (err) { e = null; }
           if (e !== null) found[x.item.sku] = e;
@@ -315,8 +342,9 @@
   }
   function branches(ctx) {
     return ctx.request(BASE + 'Magasins', { accept: 'json', maxBytes: JSON_MAX }).then(function (r) {
-      if (!r.ok) return [];
-      try { return { list: parseStores(JSON.parse(String(r.body || '').replace(/^\uFEFF/, ''))) }; } catch (e) { return []; }
+      // (F1) why a list could not be read; a list read but empty is an empty list
+      if (!r.ok) return { error: F().util.failureOf(r, 'aziza') };
+      try { return { list: parseStores(JSON.parse(String(r.body || '').replace(/^\uFEFF/, ''))) }; } catch (e) { return { error: 'error' }; }
     });
   }
   function flyers(ctx) {

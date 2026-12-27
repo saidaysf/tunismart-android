@@ -54,7 +54,7 @@ test('the four ways: usual shop, usual + the best other, usual + every deal, eve
   // 2: oil and rice at Aziza; +3 km and one more stop = 1.250 DT
   close(k['usual+1'].total, 27.8); close(k['usual+1'].saving, 3.4); close(k['usual+1'].extra.cost, 1.25); close(k['usual+1'].extraKm, 3); close(k['usual+1'].net, 2.15);
   assert.equal(k['usual+1'].stops, 2); assert.equal(k['usual+1'].sub, '1 deal and 1 other item at Aziza');
-  assert.equal(k['usual+1'].extra.text, '+3 km · travel 1.250 DT');
+  assert.equal(k['usual+1'].extra.text, '+3 km (about 6 min) · travel 1.250 DT');
   // verified saving: the oil only (the rice price at Aziza was entered, not verified)
   close(k['usual+1'].verifiedSaving, 3); assert.equal(k['usual+1'].verifiedItems, 1);
   // 3: both deal shops (oil at Aziza, coffee at MG) and the rice
@@ -74,7 +74,7 @@ test('recommendation: the best net unless an extra stop adds less than the rule 
   let { list, plan } = compare(1);
   assert.equal(list.recommended, 'usual+1');
   assert.deepEqual(list.filter((x) => x.best).map((x) => x.key), ['usual+1']);
-  assert.equal(list.reason.split(' ≈')[0], 'Go with 2: Carrefour + Aziza saves 3.400 DT, 1.250 DT of it on travel — 2.150 DT net. Carrefour + Aziza + MG nets only 0.200 DT more for one more stop — below your 1.000 DT rule.');
+  assert.equal(list.reason.split(' ≈')[0], 'Go with 2: Carrefour + Aziza (the plan above) is 3.400 DT cheaper; the extra travel costs 1.250 DT — 2.150 DT net. Carrefour + Aziza + MG nets only 0.200 DT more for one more stop — below your 1.000 DT rule.');
   assert.deepEqual(plan.stops.filter((st) => st.lines.length).map((st) => st.sellerId).sort(), ['aziza', 'carrefour'], 'the plan above agrees');
   assert.doesNotMatch(list.reason, /The plan above/);
   // rule 3 DT: no extra stop earns it — stay; the best richer way is named with its net
@@ -92,14 +92,16 @@ test('leaving the usual shop must earn the rule too; a single other shop is advi
   let k = byKey(list);
   assert.equal(k.alt.unknown, 0); close(k.alt.net, 3.1); close(k.alt.extra.cost, 1);
   assert.equal(list.recommended, 'alt');
-  assert.match(list.reason, /^Go with 4: Everything at Géant saves 4\.100 DT, 1\.000 DT of it on travel — 3\.100 DT net\./);
+  assert.match(list.reason, /^Go with 4: Everything at Géant \(the plan above\) is 4\.100 DT cheaper; the extra travel costs 1\.000 DT — 3\.100 DT net\./);
   // the same shop without prices for the coffee and the salt: shown (≈), not advised — and said
   s = Object.assign(snap(PRODUCTS, PRICES, ITEMS, 1), { sellers: near });
   list = SC.compare(s, 'L', E.planList(s, 'L', { now: NOW }), { now: NOW });
   k = byKey(list);
   assert.equal(k.alt.unknown, 2); assert.equal(k.alt.unknownAtUsual, 2); assert.equal(k.alt.approx, true); close(k.alt.net, 3);
-  assert.equal(list.recommended, 'usual+1');
-  assert.match(list.reason, /Everything at Géant could net 3\.000 DT, but 2 items of this list have no price there\./);
+  // (A1) the plan above — MG + Géant, the salt left where it is priced — nets more (3.200 DT) and is the advice; Géant alone nets
+  // less, is not advised, and needs no word (FX3: was 'usual+1', netting 2.250 DT, with Géant named)
+  assert.equal(list.recommended, 'plan'); assert.equal(k.alt.best, false); close(k.plan.net, 3.2);
+  assert.match(list.reason, /^Go with 2: MG \+ Géant \(the plan above\) is ≈ 5\.200 DT cheaper \(5\.200 DT of it on verified prices\); the extra travel costs 2\.000 DT — ≈ 3\.200 DT net\./);
   // one other shop, 0.500 DT net without the usual shop: below the 1 DT rule — stay
   const two = SELLERS.filter((x) => x.id === 'carrefour' || x.id === 'geant').map((x) => (x.id === 'geant' ? Object.assign({}, x, { distanceKm: 2 }) : x));
   const oil = [rec({ productId: 'oil', price: 6.0, packUnit: 'l' }), rec({ productId: 'oil', sellerId: 'geant', price: 5.5, packUnit: 'l' })];
@@ -184,8 +186,8 @@ test('Plan: the ways to buy the list, compact in the summary card, the advised o
   const at = html.indexOf('<summary>4 ways to buy this list</summary>');
   assert.ok(at > html.indexOf('Estimated total') && at < html.indexOf('Payment &amp; budget'), 'inside the summary card, before Payment & budget');
   assert.match(html, /<div class="scn best"><div class="row between"><b>2 · Carrefour \+ Aziza<\/b><span class="chip green">best<\/span><\/div>/);
-  assert.match(html, /Total <strong>≈ 27\.200 DT<\/strong>/, 'the total with unknown prices is approximate');
-  assert.match(html, /<p class="small scn-why"><b>Go with 2\.<\/b> Carrefour \+ Aziza saves 3\.400 DT/);
+  assert.match(html, /Goods <strong>≈ 27\.200 DT<\/strong>/, 'the total with unknown prices is approximate');
+  assert.match(html, /<p class="small scn-why"><b>Go with 2\.<\/b> Carrefour \+ Aziza \(the plan above\) is 3\.400 DT cheaper/);
   assert.match(html, /Estimated total/); assert.match(html, /no live shop catalogue/);
   (html.match(/data-action="([^"]+)"/g) || []).forEach((m) => assert.ok(clicks[m.slice(13, -1)], 'handler for ' + m));
 });
@@ -198,18 +200,21 @@ test('review: on foot, a way further out of the way than the household walks (3 
   const walk = (extra) => { const s = snap(PRODUCTS, FULL, ITEMS, 1); Object.assign(s.household.transport, { mode: 'walk', costPerKm: 0, perStopCost: 0 }, extra || {}); return s; };
   let list = ways(walk());
   let k = byKey(list);
-  assert.deepEqual(list.map((x) => [x.key, x.extra.walking, x.extraKm]), [['usual', true, 0], ['usual+1', true, 3], ['deals', true, 5], ['alt', true, 14]]);
+  // (A1) with the plan above as way 2: MG + Géant, +16 km on foot (the plan without the map has no walking limit)
+  assert.deepEqual(list.map((x) => [x.key, x.extra.walking, x.extraKm]), [['usual', true, 0], ['plan', true, 16], ['usual+1', true, 3], ['deals', true, 5], ['alt', true, 14]]);
   close(k['usual+1'].net, 3.4); close(k.deals.net, 4.6); close(k.alt.net, 4.1); assert.equal(k.alt.unknown, 0);
   // not +14 km (Géant) nor +5 km (three shops) on foot
   assert.equal(list.recommended, 'usual+1');
-  assert.equal(list.reason.split(' The plan above')[0], 'Go with 2: Carrefour + Aziza saves 3.400 DT for +3 km on foot (about 40 min). Carrefour + Aziza + MG would save 4.600 DT for +5 km on foot (about 67 min) — more than 3 km out of your way.');
+  assert.equal(list.reason, 'Go with 3: Carrefour + Aziza saves 3.400 DT for +3 km on foot (about 40 min). Carrefour + Aziza + MG would save 4.600 DT for +5 km on foot (about 67 min) — more than 3 km out of your way. ' +
+    'MG + Géant (the plan above) would save 5.200 DT for +16 km on foot (about 213 min) — more than 3 km out of your way. 1 item without any price is not counted.');
   // 2 km accepted: every other way is too far — stay, and say why
   list = ways(walk({ maxWalkKm: 2 }));
   assert.equal(list.recommended, 'usual');
   assert.match(list.reason, /^Stay at Carrefour: the ways that save more are too far out of your way on foot\. Carrefour \+ Aziza would save 3\.400 DT for \+3 km on foot \(about 40 min\) — more than 2 km out of your way\./);
-  // a household that walks far (track B's setting): the richest way for one stop is advised again
+  // a household that walks far (track B's setting): the richest way is advised again — the plan above, MG + Géant, which nets
+  // 1.100 DT more than Géant alone for its extra stop (FX3: was 'alt', netting less than the plan)
   list = ways(walk({ maxWalkKm: 20 }));
-  assert.equal(list.recommended, 'alt');
+  assert.equal(list.recommended, 'plan');
   // by car the distance is a cost, not a limit (unchanged)
   assert.equal(ways(snap(PRODUCTS, FULL, ITEMS, 1)).recommended, 'usual+1');
 });
@@ -244,10 +249,10 @@ test('review: travel is measured with one model for all four ways — on the map
     assert.equal(list.useTrip, true);
     list.forEach((x) => { assert.equal(x.extra.source, 'trip', x.key); close(x.extra.cost, (tripRoute(x.sellerIds) - tripRoute(['carrefour'])) * 0.2, 1e-6, x.key); });
     const k = byKey(list);
-    assert.equal(k['usual+1'].extra.text, '+3.5 km · fuel 0.700 DT');
-    assert.equal(k.alt.extra.text, '+9 km · fuel 1.800 DT');
+    assert.equal(k['usual+1'].extra.text, '+3.5 km (about 47 min) · fuel 0.700 DT');
+    assert.equal(k.alt.extra.text, '+9 km (about 120 min) · fuel 1.800 DT');
     close(k.alt.net, 2.2);
-    assert.match(list.reason, /^Go with 2: Carrefour \+ Aziza saves 3\.400 DT, 0\.700 DT of it on fuel — 2\.700 DT net\./);
+    assert.match(list.reason, /^Go with 2: Carrefour \+ Aziza \(the plan above\) is 3\.400 DT cheaper; the extra fuel costs 0\.700 DT — 2\.700 DT net\./);
     // the usual shop not on the map (the plan stays radial): every way radial — the numbers without the map
     list = ways(at(SELLERS));
     assert.equal(list.useTrip, false);
@@ -273,8 +278,8 @@ test('review: Plan — the saving and net of a way carry “≈” when its tota
   let html = cart();
   const rows = html.split(/<div class="scn(?: best)?">/).slice(1);
   const rowOf = (n) => rows.filter((x) => x.indexOf('<b>' + n + ' · ') !== -1)[0] || '';
-  assert.match(rowOf(2), /Total <strong>27\.800 DT<\/strong> · saves 3\.400 DT \(3\.000 DT on verified prices\) · \+3 km · travel 1\.250 DT · <strong>net \+2\.150 DT<\/strong>/);
-  assert.match(rowOf(4), /Total <strong>≈ 27\.200 DT<\/strong> · saves ≈ 4\.000 DT \([^)]*\) · \+14 km · travel 3\.500 DT · <strong>net ≈ \+0\.500 DT<\/strong>/);
+  assert.match(rowOf(2), /Goods <strong>27\.800 DT<\/strong> · saves 3\.400 DT \(3\.000 DT on verified prices\) · \+3 km \(about 6 min\) · travel 1\.250 DT · <strong>net \+2\.150 DT<\/strong>/);
+  assert.match(rowOf(4), /Goods <strong>≈ 27\.200 DT<\/strong> · saves ≈ 4\.000 DT \([^)]*\) · \+14 km \(about 28 min\) · travel 3\.500 DT · <strong>net ≈ \+0\.500 DT<\/strong>/);
   // a broken result: the block is left out (the error in the console), the rest of the Plan draws
   const compare = TS.scenarios.compare, err = console.error, logged = [];
   console.error = (...a) => logged.push(a.join(' '));

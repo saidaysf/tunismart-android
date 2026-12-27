@@ -7,6 +7,10 @@
      "Jus d'orange" is still a juice).
    - Every word of the product's name must be in the article (French, English and Arabic through a small table).
    - "<head> de <something>" that is neither a flavour nor a type ("Lait de coco", "Eau de rose") is not the product.
+   - (fix A2) A head that names several things (huile, crème, pâte, lait, eau, sucre, pain, café, sel) needs a first word
+     the matcher knows ("Huile végétale", "Lait demi-écrémé"): "Huile kératine", "Crème dessert", "Café chicorée" are only
+     possible matches. A fresh product is never a tin or a deli article ("Sardine à la tomate"). An article the shop sells
+     as non-food is never a food staple, and the reverse (item.food, from the shop's own categories).
    The pure parts of IMG.score / brandIn / variantMarks / variantConflict / parseQty (images.js) are mirrored here so
    the engine tests can load them; images.js keeps its own copies. */
 (function (root) {
@@ -70,6 +74,44 @@
     'huile de massage', 'huile pour cheveux', 'huile capillaire', 'huile moteur', 'huile de ricin', 'huile d argan', 'huile pour bebe',
     'creme hydratante', 'creme solaire', 'creme de jour', 'creme de nuit', 'sucre glace', 'sucre vanille', 'sucre vanillin',
     'cafetiere', 'theiere', 'pot a lait', 'boite a', 'porte', 'support', 'distributeur'];
+  /** (fix A2) The same, only when the phrase starts at the article's head: "Crème dessert" is a dessert, "Pain au chocolat"
+      a viennoiserie, but "Gaufrette crème caramel" is a gaufrette and "Savon au lait d'amande" a soap. */
+  var OTHER_KIND = ['huile cheveux', 'huile keratine', 'sucre vanilline', 'pate speculoos', 'pate a glacer', 'cafe chicoree',
+    'chocolat instantane', 'creme dessert', 'creme chantilly', 'creme patissiere', 'creme glacee', 'creme caramel',
+    'creme anglaise', 'creme de marron', 'creme a tartiner', 'pain au chocolat', 'pain au lait', 'pain aux raisins',
+    'pain d epice', 'riz au lait', 'lait d amande', 'lait de soja', 'lait d avoine', 'lait de riz', 'sel de bain'];
+  /** Both lists in matching form, compared with a title in matching form: accents, plurals and "-ée" folded on both
+      sides, so "Lot de 5 sucres vanillés" is "sucre vanille" and "Pâtes feuilletées" "pate feuillete". */
+  var OTHER = OTHER_THING.map(function (ph) { return { text: ph, norm: words(ph).join(' '), atHead: '' }; })
+    .concat(OTHER_KIND.map(function (ph) { var w = words(ph); return { text: ph, norm: w.join(' '), atHead: w[0] }; }));
+  /** Head words that also name other things (see OTHER_THING): "Huile" is a cooking oil or a hair oil, "Crème" a cream, a
+      dessert or a skin cream, "Pâte" pasta, a spread or a dough, "Café" coffee or chicory. After one of them, the first
+      word must say which: a word the matcher knows (KIND, a type in FLAVOUR, a variant such as "demi écrémé" or "moulu"),
+      or the product's own. Any other ("Huile kératine", "Crème dessert", "Café chicorée", "Lait fraise") makes it only
+      a possible match: never written without asking. */
+  var AMBIGUOUS = set('huile creme pate lait eau sucre pain cafe sel', stemWord);
+  /** Words after such a head that keep the article what the household calls it: types and variants of oil, milk, cream,
+      water, sugar, bread, coffee and salt, and pasta shapes ("Huile végétale", "Crème fraîche", "Pâtes farfalline"). */
+  var KIND = set('vegetal vegetale vierge raffine pur pure ' +
+    'demi ecreme entier entiere uht sterilise pasteurise frais fraiche cru crue epaisse leger legere liquide cuisine culinaire fleurette allege ' +
+    'mineral minerale naturel naturelle plate blanc blanche roux rousse brun brune blond cristal cristallise cube canne semoule morceau ' +
+    'complet complete integral integrale moulu moulue grain soluble instantane lyophilise agglomere arabica robusta expresso espresso ' +
+    'decafeine turc torrefie fin fine gros iode marin sans alimentaire ' +
+    'spaghetti spaghettini penne farfalle farfalline fusilli ressort coquillette macaroni tagliatelle lasagne vermicelle cannelloni linguine ' +
+    'torsade papillon plume nouasser langue mhamsa orzo rigatoni conchiglie capellini coude', stemWord);
+  /** Tastes: after such a head they make another product ("Lait fraise" is a milk drink, "Crème caramel" a dessert,
+      "Pain au chocolat" a viennoiserie), although they are flavours elsewhere ("Yaourt à la fraise" is a yaourt). */
+  var TASTE = set('fraise vanille chocolat cacao citron menthe noisette amande caramel orange pomme peche abricot banane miel cafe ' +
+    'fromage ail herbe piment harissa fruit', stemWord);
+  /** Label words that say nothing about what the article is ("bio", "classique", "goût …"): looked past. */
+  var LABEL = set('bio organic original originale classic classique premium light lite maison home ' +
+    'tunisie tunisien tunisienne mix plus fresh nouveau new gout saveur arome', stemWord);
+  /** Fresh products (fruit and vegetables, meat, poultry, fish) are never a preserved or prepared article: "Sardine à la
+      tomate", "Sardines huile végétale" and "Saumon fumé" are tins and deli, not the fishmonger's sardines or salmon. */
+  var FRESH = { produce: 1, meat: 1, poultry: 1, fish: 1 };
+  var PREPARED = set('huile tomate sauce saumure conserve marine fume pane roti cuit cuisine', stemWord);
+  /** The household's categories a food article never is (cat food is sold among the food: not in this list). */
+  var NOT_FOOD = { cleaning: 1, household: 1, personal: 1 };
 
   /** The same concept in French, English, Arabic and common Tunisian spellings. Values are concept keys; FR gives the
       French search word for a concept (shop sites are searched in French). */
@@ -105,6 +147,9 @@
     FR[row[0]] = row[1];
     list(row[2]).forEach(function (w) { var k = stemWord(normalise(w)); if (k) SYN[k] = row[0]; });
   });
+  /** Concepts of that table that are a variant, after an ambiguous head ("Lait ENTIER", "Café MOULU", "Eau MINERALE").
+      Not "sparkling": a sparkling water is only a possible "Eau". */
+  var VARIANT = set('white black red green whole skimmed half mineral ground instant sunflower corn');
 
   function isMeasureWord(t) {
     if (!t) return false;
@@ -126,6 +171,43 @@
   /** Class words followed by the type they name, without a preposition: "Pâtes spaghetti" is spaghetti,
       "Fromage gruyère" is gruyère (but "Biscuits au chocolat" stays a biscuit). */
   var CLASS = set('pate fromage biscuit cereale epice legume fruit', stemWord);
+  /** (fix A2) Is `next`, right after the class word `cls`, a kind of that class? Not a flavour or a use ("Biscuit
+      chocolat" is a biscuit, "Epices poulet" spices for chicken), nor a word of another category ("Légumes couscous"). */
+  function kindOf(cls, next) {
+    if (!next || !significant(next) || FLAVOUR[next]) return false;
+    var c = classify(next);
+    return c === 'other' || c === classify(cls);
+  }
+  /** (fix A2) Is a product named in the matcher's own words only — a staple such as "Huile", "Lait demi-écrémé" or
+      "Sunflower oil"? The shop's shelf (item.food) is used against such a product only: one the household named after an
+      article ("Lait corporel", "Huile cheveux brillance") is judged by its words. */
+  function staple(name) {
+    var t = tokens(name);
+    return t.length > 0 && t.every(function (w) { return SYN[w] || FLAVOUR[w] || KIND[w] || LABEL[w] || PACKAGING[w] || PRE[w]; });
+  }
+  /** After an ambiguous head (AMBIGUOUS), the first word that says which kind the article is, when the matcher does not
+      know it ("Huile KERATINE", "Crème DESSERT", "Lait FRAISE"); '' when it knows it, when it is one of the product's
+      own words (`own`, concepts too) or when nothing follows. Brand words (`skip`), sizes, packaging and labels are
+      looked past ("Café bocal" says nothing more). */
+  function unknownKind(text, head, own, skip) {
+    if (!AMBIGUOUS[head]) return '';
+    var w = words(text), i = w.indexOf(head);
+    if (i === -1) return '';
+    for (var j = i + 1; j < w.length; j++) {
+      var t = w[j];
+      if (!significant(t) || PACKAGING[t] || PRE[t] || LABEL[t] || skip[t]) continue;
+      if (own[t] || own[concept(t)] || KIND[t] || VARIANT[concept(t)] || (FLAVOUR[t] && !TASTE[t])) return '';
+      return t;
+    }
+    return '';
+  }
+  /** For a fresh product: the first word of the article saying it is preserved or prepared ("à la tomate", "fumé"), not
+      one of the product's own words. */
+  function preparedBy(text, own) {
+    var w = words(text);
+    for (var j = 0; j < w.length; j++) if (PREPARED[w[j]] && !own[w[j]] && !own[concept(w[j])]) return w[j];
+    return '';
+  }
 
   /** What the article is: its first word after packaging ("Lot de 6"), numbers, words placed before the noun and the
       brand words in `skip`. "Pot à lait" is a pot; "Pot de yaourt" is a yaourt. */
@@ -342,8 +424,9 @@
   }
   function digits(v) { return String(v || '').replace(/\D/g, ''); }
 
-  /** How sure is it that shop article `item` ({ title, brand, sizeText, packQty, packUnit, barcode, category }) is the
-      household's `product` under its preferences? prefOverrides: a list item's overrides (E.overridesFor(item)).
+  /** How sure is it that shop article `item` ({ title, brand, sizeText, packQty, packUnit, barcode, category, food }) is
+      the household's `product` under its preferences? prefOverrides: a list item's overrides (E.overridesFor(item)).
+      item.food: true / false when the shop's own categories say it is food / not food (unknown: absent).
       Returns { score 0..1, brandMatched, variantConflict, sizeOk, reasons, categoryOk, headOk, size }.
       opts.barcodes: more barcodes known for the product (the product's own `barcode` is always used). */
   function score(product, prefOverrides, item, opts) {
@@ -393,11 +476,18 @@
     if (ic === 'other') ic = classify(title);
     if (ic === 'other' && item.category) ic = classify(item.category);
     if (pc !== 'other' && ic !== 'other' && pc !== ic) { out.categoryOk = false; reasons.push('other-category'); return out; }
+    // (fix A2) the shop's own shelf, when the feed knows it (item.food): an article it sells as non-food (hygiene,
+    // cleaning, household) is never a food staple ("Huile cheveux" is not cooking oil), a food article never a cleaning,
+    // household or personal-care staple
+    var C = CAT();
+    if (C && C.isFood && pc !== 'other' && typeof item.food === 'boolean' && (item.food ? NOT_FOOD[pc] : C.isFood(pc)) && staple(product.name)) {
+      out.categoryOk = false; reasons.push('shop-category'); return out;
+    }
     out.categoryOk = pc !== 'other' && pc === ic ? true : null;
 
     var brandWords = {};
     tokens(item.brand).concat(tokens(ib)).concat(tokens(houseBrands.join(' '))).forEach(function (t) { brandWords[t] = 1; });
-    var itemNorm = normalise(title);
+    var itemNorm = words(title).join(' '); // matching form: plurals and accents never hide an OTHER_THING phrase
     var itemWords = tokens(title);
     var have = concepts(itemWords);
     var head = headOf(title, brandWords);
@@ -413,17 +503,25 @@
       var headOk = !!head && !!wantC[headConcept];
       if (!headOk && CLASS[head]) {
         var iw = words(title), at = iw.indexOf(head), nextW = at === -1 ? '' : iw[at + 1];
-        if (nextW && significant(nextW) && concept(nextW) === concept(headOf(name))) headOk = true;
+        if (nextW && kindOf(head, nextW) && concept(nextW) === concept(headOf(name))) headOk = true;
       }
-      var allowed = {};
-      want.forEach(function (t) { allowed[t] = 1; allowed[concept(t)] = 1; });
+      var allowed = {}, own = {};
+      want.forEach(function (t) { allowed[t] = 1; allowed[concept(t)] = 1; own[t] = 1; own[concept(t)] = 1; });
       Object.keys(brandWords).forEach(function (t) { allowed[t] = 1; });
-      var wantNorm = normalise(name);
-      var other = OTHER_THING.filter(function (ph) { return hasPhrase(itemNorm, ph) && !hasPhrase(wantNorm, ph); })[0] || '';
+      var wantNorm = words(name).join(' '), other = '';
+      OTHER.some(function (o) {
+        if ((o.atHead && o.atHead !== head) || !hasPhrase(itemNorm, o.norm) || hasPhrase(wantNorm, o.norm)) return false;
+        other = o.text;
+        return true;
+      });
       var comp = headOk && !other ? foreignComplement(title, head, allowed) : '';
+      // (fix A2) "Huile kératine", "Crème dessert": a word the matcher does not know after a head that names several things
+      var kind = headOk && !other ? unknownKind(title, head, own, brandWords) : '';
+      // (fix A2) "Sardine à la tomate" is a tin, not the household's fresh sardines
+      var prepared = headOk && !other && FRESH[pc] ? preparedBy(title, allowed) : '';
       var extras = itemWords.filter(function (t) { return !wantC[concept(t)] && !brandWords[t] && !PACKAGING[t] && !PRE[t]; }).length;
       var s = 0.5 * coverage + (headOk ? 0.3 : 0) + (out.categoryOk ? 0.1 : 0.05) + (out.brandMatched ? 0.1 : 0) - Math.min(0.1, 0.02 * extras);
-      var why = [];
+      var raw = s, why = [];
       if (!headOk) {
         // the article is something else ("Pot à lait", "Thon à l'huile") — or its first word is unknown (a brand?)
         why.push(head ? 'head:' + head : 'no-head');
@@ -437,16 +535,20 @@
       }
       if (other) { why.push('other-thing:' + other); s = Math.min(s, 0.45); }
       else if (comp) { why.push('complement:' + comp); s = Math.min(s, 0.75); }
-      if (!best || s > best.s) best = { s: s, headOk: headOk, why: why };
+      if (kind) { why.push('kind-unknown:' + kind); s = Math.min(s, 0.75); }
+      if (prepared) { why.push('prepared:' + prepared); s = Math.min(s, 0.75); }
+      if (!best || s > best.s) best = { s: s, capped: s < raw, headOk: headOk, why: why };
     });
     if (!best) { reasons.push('no-words'); return out; }
     var s = best.s;
     out.headOk = best.headOk;
     best.why.forEach(function (w) { reasons.push(w); });
 
-    // the product's usual pack size
+    // the product's usual pack size — (fix A2) never above a limit set above: "Pain de mie 500 g" stays only possible
+    // for a "Pain" bought in 500 g
     var pq = product.packQty && product.packUnit ? UNITS.toBase(product.packQty, product.packUnit) : null;
     if (sb && pq && sb.base === pq.base && Math.abs(sb.qty - pq.qty) < 1e-6) { s += 0.05; reasons.push('same-size'); }
+    if (best.capped) s = Math.min(s, best.s);
 
     // a brand chosen for this purchase, or "exact product only"
     if (constraint) {
@@ -510,6 +612,18 @@
     return out.sort(function (a, b) { return b.match.score - a.match.score; });
   }
 
+  /** (fix A2) Is shop article `item` surely the product (score >= AUTO), whatever the household chose for buying it?
+      The product's name, aliases, category, barcode, usual brand and pack size count, and the brands it prefers or
+      accepts; its limits (exact or excluded brands, variant, pack limits) do not: they say what to buy, not what the
+      article is. For records written earlier (pricefeed's re-check) and for picks linked to a household product. */
+  function sure(product, item, opts) {
+    product = product || {};
+    var pref = product.pref || {}, p = {};
+    ['id', 'name', 'aliases', 'category', 'barcode', 'brand', 'packQty', 'packUnit'].forEach(function (k) { if (product[k] !== undefined) p[k] = product[k]; });
+    p.pref = { preferredBrand: pref.preferredBrand || '', acceptedBrands: pref.acceptedBrands || [] };
+    return score(p, null, item, opts).score >= AUTO;
+  }
+
   /** French search words for a product name ("Milk" → "lait", "حليب" → "lait"), for shop sites searched in French. */
   function searchTerms(name) {
     var out = [], seen = {};
@@ -522,8 +636,10 @@
 
   var api = {
     AUTO: AUTO, POSSIBLE: POSSIBLE,
+    /** Raised when the rules change, so that earlier automatic matches are checked again (pricefeed). */
+    VERSION: 2,
     normalise: normalise, tokens: tokens, headOf: headOf, concept: concept, coreTitle: coreTitle,
-    parseSize: parseSize, sizeBase: sizeBase, score: score, candidates: candidates, searchTerms: searchTerms,
+    parseSize: parseSize, sizeBase: sizeBase, score: score, candidates: candidates, sure: sure, searchTerms: searchTerms,
     parseQty: parseQty, brandIn: brandIn, variantMarks: variantMarks, variantConflict: variantConflict
   };
   TS.match = api;

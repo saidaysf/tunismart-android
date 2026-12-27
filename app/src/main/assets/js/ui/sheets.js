@@ -72,8 +72,11 @@
     if (c && typeof c === 'object' && c.id && !list.some(function (s) { return s && (s.id === c.id || (c.feed && s.feed === c.feed)); })) list.push(c);
     return list;
   }
-  /** Is a source read online on this phone? Without the sources table this sheet cannot tell: as far as it knows, yes. */
+  /** Is a source read online on this phone? Without the sources table this sheet cannot tell: as far as it knows, yes.
+      (B4) The price feed's own answer when it gives one (TS.pricefeed.anyOn: also no source whose shop was removed). */
   function anyFeedOn() {
+    var PF = TS.pricefeed;
+    if (PF && typeof PF.anyOn === 'function') return guard(function () { return !!PF.anyOn(); }, true);
     var list = allSources();
     return !list.length || list.some(function (s) { return s && s.feed && s.prices && s.prices !== 'none' && feedOn(s.feed); });
   }
@@ -135,13 +138,19 @@
     });
     return order.map(function (sid) { var g = groups[sid].sort(rank); g[0].n = g.length; return g[0]; }).sort(rank);
   }
+  /** "normal price ", or "≈ normal price " when the connector worked it out from the price and a published percentage
+      (promo.refFrom 'pct', B2: the shop published no normal price). x: a price record or its promotion. */
+  function normalWord(x) {
+    var p = x && x.promo ? x.promo : x;
+    return p && p.refFrom === 'pct' ? '≈ normal price ' : 'normal price ';
+  }
   function sourceRow(x, base, now) {
     var r = x.r, o = r.offer, seller = r.seller;
     var what = [o.brand, o.variant, o.loose ? 'sold loose' : UNITS.fmtBase(o.pack.qty, o.pack.base)].filter(Boolean).join(' · ');
     var up = o.uses && base === o.uses.base ? [U.dt(o.perUse) + '/' + o.uses.base] : UNITS.unitPriceLabels(o.unitPrice, o.pack.base);
     var bits = sourceBits(o.rec || {}, seller, now);
     var normal = o.promo ? (U.num(o.regularPackPrice, 0) || U.num(o.regularPrice, 0)) : 0;
-    if (normal > o.effPackPrice + 0.0005) bits.push('normal price ' + money(normal));
+    if (normal > o.effPackPrice + 0.0005) bits.push(normalWord(o.rec || o.promo) + money(normal));
     if (o.promoState === 'not-today') bits.push('its promotion is not valid today — regular price');
     if (x.n > 1) bits.push((x.n - 1) + ' other price' + (x.n > 2 ? 's' : '') + ' here under Where to buy');
     return '<div class="offer src-row' + (x.ok ? '' : ' rejected') + '"><div class="pinfo"><div class="pname">' + esc(seller ? seller.name : 'Unknown shop') +
@@ -176,7 +185,7 @@
     var P = TS.prices, rec = x.rec, pack = P.packOf(rec), eff = P.effectivePackPrice(rec);
     var what = [rec.brand, rec.variant, rec.loose ? 'sold loose' : UNITS.fmtBase(pack.qty, pack.base)].filter(Boolean).join(' · ');
     var bits = sourceBits(rec, x.seller, now), reg = rec.promo && rec.promo.kind ? U.num(P.regularPackPrice(rec), 0) : 0;
-    if (reg > eff + 0.0005) bits.push('normal price ' + money(reg));
+    if (reg > eff + 0.0005) bits.push(normalWord(rec) + money(reg));
     if (rec.promo && rec.promo.expires) bits.push('until ' + P.dayText(rec.promo.expires, now));
     return '<div class="offer src-row src-upcoming"><div class="pinfo"><div class="pname">' + esc(x.seller ? x.seller.name : 'Unknown shop') + (what ? ' <span class="small muted">' + esc(what) + '</span>' : '') + '</div>' +
       '<div class="chips" style="margin-top:3px">' + V.statusChip(x.status, x.seller) + '</div><div class="pmeta src-meta">' + esc(bits.join(' · ')) + (safeUrl(rec.url) ? ' ' + openLink(rec.url) : '') + '</div></div>' +
@@ -192,7 +201,7 @@
     if (priced.length < 2) return '';
     var best = priced[0], o = best.r.offer, shop = best.r.seller ? best.r.seller.name : 'Unknown shop';
     var what = [o.brand, o.variant, o.loose ? '' : UNITS.fmtBase(o.pack.qty, o.pack.base)].filter(Boolean).join(' ');
-    var txt = UNITS.unitPriceLabels(best.v, base)[0] + (o.promo ? ' with the promotion' + (U.num(o.regularPackPrice, 0) > o.effPackPrice + 0.0005 ? ' (normal price ' + money(o.regularPackPrice) + ')' : '') : '');
+    var txt = UNITS.unitPriceLabels(best.v, base)[0] + (o.promo ? ' with the promotion' + (U.num(o.regularPackPrice, 0) > o.effPackPrice + 0.0005 ? ' (' + normalWord(o.rec || o.promo) + money(o.regularPackPrice) + ')' : '') : '');
     var usual = priced.filter(function (x) { return x.r.offer.sellerId === usualId; })[0];
     if (o.sellerId === usualId) txt += ', at your usual shop';
     else if (usual && usual.v > best.v + 0.0005) txt += ' — ' + UNITS.unitPriceLabels(usual.v - best.v, base)[0] + ' less than at ' + (usual.r.seller ? usual.r.seller.name : 'your usual shop') + ', your usual shop';
@@ -206,6 +215,8 @@
     if (!s.feed || !s.prices || s.prices === 'none') return hasPrice ? '' : 'no price online — add one you saw';
     if (!feedOn(s.feed)) return hasPrice ? '' : 'reading its prices online is off on this phone (Settings › Online prices)';
     if (!st || !st.result) return hasPrice ? '' : 'not checked yet';
+    // (C1, C2) a website that refused the check: while the app waits before asking it again, when it will ask
+    var PF = TS.pricefeed, soon = st.until > now.getTime() && PF && PF.util && PF.util.untilText ? PF.util.untilText(st.until, now) : '';
     switch (st.result) {
       case 'ok': return '';
       case 'not-found': return (s.feed === 'aziza' ? 'not in this week’s catalogue' : 'not found on ' + (FEED_WHERE[s.feed] || 'its website')) + when;
@@ -213,7 +224,8 @@
       // (integration, track A2a) a shop whose terms forbid reading its website (Carrefour: TS.feeds.carrefour.BLOCKED_NOTE)
       // is not read at all, which is not the same as a website that refused a check
       case 'blocked': return TS.feeds && TS.feeds[s.feed] && TS.feeds[s.feed].BLOCKED_NOTE ? 'no price online — its terms forbid systematic extraction from its website'
-        : 'no price online — its website refuses automated reading';
+        : st.why === 'slow' ? 'not checked: its website asked us to slow down' + (soon ? ' until ' + soon : tried)
+        : 'no price online — its website refuses automated reading' + (soon ? ' · next try after ' + soon : '');
       case 'offline': return 'not checked: the phone was offline' + tried;
       case 'native-only': return 'read only in the Android app';
       // switched off when it was last tried, on again now: not read since
@@ -612,21 +624,37 @@
     UI.toast('Price deleted', 'Undo', function () { S.put('prices', Object.assign({}, r, { deleted: false })); });
   });
   UI.onClick('ext-link', function (el) { UI.native.openExternal(el.getAttribute('data-url')); });
-  /** The result of a price check in words: what was found, the best price per unit, the shops that cannot be read. */
+  /** "9.900 DT (5.500 DT/L)": a price, then its unit price (a price per pack: the price alone) — as Add Items says it. */
+  function priceUnitText(b) {
+    var u = b.unitLabel && !/\/pack$/.test(String(b.unitLabel)) ? String(b.unitLabel) : '';
+    return money(b.price) + (u ? ' (' + u + ')' : '');
+  }
+  /** The result of a price check in words: what was found, the best price and its unit price, the websites that refused
+      the check (with when they are asked again), the shops that cannot be read. */
   function checkSummaryText(name, sum) {
     if (!sum) return 'Could not check the prices of ' + name + ' — try again later';
+    // (B4) no source is read on this phone: nothing was checked, so nothing was "found" or "not found"
+    if (sum.off) return 'The prices of ' + name + ' were not checked — no source is read online on this phone (Settings › Online prices)';
     var shops = U.num(sum.shops, 0), promos = U.num(sum.promos, 0), failed = Array.isArray(sum.failed) ? sum.failed : [], blocked = Array.isArray(sum.blocked) ? sum.blocked : [];
+    var refused = Array.isArray(sum.refused) ? sum.refused.filter(function (r) { return r && r.name; }) : [], b = sum.best, c = sum.card;
     var nameOf = function (id) { var s = S.get('sellers', id); return s ? s.name : id; };
     // sources that were not read this time (offline, an error, too many checks); 'native-only' = never read in this preview
     var errs = failed.filter(function (f) { return f && f.result !== 'native-only'; });
     if (!shops && errs.length && errs.every(function (f) { return f.result === 'offline'; })) return 'You are offline — the prices of ' + name + ' were not checked';
-    // the best price keeps its status (an indicative website price is never "the" price): "best 4.200 DT/L at MG (Website price · indicative)"
-    var bestSt = sum.best && sum.best.statusLabel ? String(sum.best.statusLabel).replace(/ · checked [^·]*$/, '') : '';
+    // the best price keeps its status (an indicative website price is never "the" price):
+    // "best 19.990 DT (11.106 DT/L) at MG (Website price · indicative)"
+    var bestSt = b && b.statusLabel ? String(b.statusLabel).replace(/ · checked [^·]*$/, '') : '';
     var t = shops ? 'Prices found online for ' + name + ' at ' + shops + ' shop' + (shops === 1 ? '' : 's') + (promos ? ' · ' + promos + ' promotion' + (promos === 1 ? '' : 's') : '') +
-      (sum.best && sum.best.unitLabel ? ' · best ' + sum.best.unitLabel + (sum.best.sellerId ? ' at ' + nameOf(sum.best.sellerId) : '') + (bestSt ? ' (' + bestSt + ')' : '') : '')
-      // with sources not read, "none found" is not said of them
-      : 'No price found online for ' + name + (errs.length ? '' : ' — add one you saw');
+      (b && b.price > 0 ? ' · best ' + priceUnitText(b) + (b.sellerId ? ' at ' + nameOf(b.sellerId) : '') + (bestSt ? ' (' + bestSt + ')' : '') : '') +
+      // (B1) a card price the household has not confirmed ("We qualify") is told apart, never as the best price
+      (c && c.price > 0 ? ' · with ' + (c.condition || 'a card or minimum spend') + ': ' + priceUnitText(c) + (c.sellerId ? ' at ' + nameOf(c.sellerId) : '') : '')
+      // with sources not read (or refusing the check), "none found" is not said of them
+      : 'No price found online for ' + name + (errs.length || refused.length ? '' : ' — add one you saw');
     if (errs.length) t += ' · ' + errs.length + ' source' + (errs.length === 1 ? '' : 's') + ' could not be checked';
+    // (C1, C2) "MG refused automated checks (next try after 10:31)", "MG asked us to slow down until 10:31"
+    refused.forEach(function (r) {
+      t += ' · ' + r.name + (r.why === 'slow' ? ' asked us to slow down' + (r.next ? ' until ' + r.next : '') : ' refused automated checks' + (r.next ? ' (next try after ' + r.next + ')' : ''));
+    });
     if (blocked.length) t += ' · ' + blocked.map(nameOf).join(', ') + ': no price online';
     return t;
   }
@@ -1184,8 +1212,9 @@
   }
   var PRICE_CAP = { auto: 'official prices read automatically', indicative: 'website prices, indicative only', none: 'no prices online' };
   var PROMO_CAP = { auto: 'promotions from its catalogue', flyer: 'flyer link only, no prices read from it', none: 'no promotions online' };
-  /** Settings › Online prices: what each shop's website gives this phone, its note, its current flyers, and a switch per price
-      feed (TS.pricefeed.setEnabled through feed-enable). Hidden when the online price checks are not part of the app. */
+  /** Settings › Online prices: what each shop's website gives this phone, its note, what this phone reads there, its current
+      flyers, and a switch per source the app contacts (TS.pricefeed.setEnabled through feed-enable): it governs every request
+      to that website — prices, flyer list, store list (C3/F2). Hidden when the online price checks are not part of the app. */
   function onlinePricesHtml() {
     // shown only when the online price checks are part of the app: without them no source is read, whatever the table says
     var PF = TS.pricefeed, list = PF ? allSources() : [], now = new Date(), P = TS.prices;
@@ -1201,9 +1230,11 @@
         var when = f.validFrom && f.validTo ? ' (' + P.dayText(f.validFrom, now) + ' – ' + P.dayText(f.validTo, now) + ')' : f.validTo ? ' (until ' + P.dayText(f.validTo, now) + ')' : '';
         return openLink(f.url, 'View ' + (f.title || 'flyer') + when);
       }).join(' ');
-      var canSwitch = !!(PF && PF.setEnabled && s.feed && s.prices !== 'none'), on = canSwitch && feedOn(s.feed);
+      // a switch wherever this phone asks something (Carrefour: its flyer list and store list, never its prices)
+      var canSwitch = !!(PF && PF.setEnabled && s.feed), on = canSwitch && feedOn(s.feed);
       h += '<div class="src-set"><div class="src-set-text"><span class="pname">' + esc(s.name) + '</span><span class="pmeta">' + esc(caps.join(' · ')) + '</span>' +
-        (s.note ? '<span class="pmeta">' + esc(s.note) + '</span>' : '') + (links ? '<span class="pmeta">' + links + '</span>' : '') + '</div>' +
+        (s.note ? '<span class="pmeta">' + esc(s.note) + '</span>' : '') + (s.reads ? '<span class="pmeta">Read on this phone: ' + esc(s.reads) + '</span>' : '') +
+        (links ? '<span class="pmeta">' + links + '</span>' : '') + '</div>' +
         (canSwitch ? '<label class="check-row src-toggle"><input type="checkbox" data-change="feed-enable" data-feed="' + esc(s.feed) + '"' + (on ? ' checked' : '') + '> Read</label>' : '') + '</div>';
     });
     return h + '</div>';
@@ -1213,7 +1244,10 @@
     if (!PF || !PF.setEnabled || !feed) return;
     var ok = guard(function () { PF.setEnabled(feed, on); return true; }, false);
     var src = allSources().filter(function (s) { return s && s.feed === feed; })[0], name = src ? src.name : feed;
-    UI.toast(!ok ? 'Could not change this setting' : on ? 'Prices of ' + name + ' are read online on this phone' : 'Prices of ' + name + ' are no longer read online on this phone');
+    // (F6) the source as a whole (its switch governs every request to it): "Open Prices (community prices) is read …"
+    if (src && isCommunitySource(src)) name += ' (community prices)';
+    UI.toast(!ok ? 'Could not change this setting' : on ? name + ' is read online on this phone again'
+      : name + ' is no longer read online on this phone' + (src && isCommunitySource(src) ? '' : ' — nothing is asked of its website'));
     UI.refreshSheet(true);
   });
   function settingsHtml() {

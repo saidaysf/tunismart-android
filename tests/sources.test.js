@@ -395,7 +395,7 @@ test('A2b-13: "Check prices now" asks the price feed (manual), says what was fou
     const before = ui.refreshed.length;
     calls.check[0].cb({ productId: 'oil', shops: 2, promos: 1, best: { sellerId: 'aziza', price: 4.2, unitLabel: '4.200 DT/L', statusLabel: 'Official price' }, failed: [{ feed: 'carrefour', result: 'error' }], blocked: ['monoprix'] });
     // review: the best price keeps its status in the toast
-    assert.equal(toasts[toasts.length - 1].text, 'Prices found online for Sunflower oil at 2 shops · 1 promotion · best 4.200 DT/L at Aziza (Official price) · 1 source could not be checked · Monoprix: no price online');
+    assert.equal(toasts[toasts.length - 1].text, 'Prices found online for Sunflower oil at 2 shops · 1 promotion · best 4.200 DT (4.200 DT/L) at Aziza (Official price) · 1 source could not be checked · Monoprix: no price online');
     assert.ok(ui.refreshed.length > before, 'the open item sheet is redrawn');
     assert.match(open('oil'), />Check prices now<\/button>/);
     calls.check[0].cb({ shops: 9 });
@@ -449,7 +449,9 @@ test('A2b-15: Settings › Online prices lists each shop\'s capability and note,
     assert.match(card, /<span class="pname">MG<\/span><span class="pmeta">website prices, indicative only · flyer link only, no prices read from it<\/span>/);
     assert.match(card, /data-feed="mg" checked> Read/);
     assert.match(card, /<span class="pname">Monoprix<\/span><span class="pmeta">no prices online · no promotions online<\/span><span class="pmeta">Monoprix’s website blocks automated reading — add a price you saw<\/span><\/div><\/div>/);
-    assert.ok(!/data-feed="carrefour"/.test(card) && !/data-feed=""/.test(card), 'no switch where nothing is read');
+    // (fix C3/F2) Carrefour's switch governs its flyer list and store list (its prices are never read): it has one too
+    assert.match(card, /data-feed="carrefour" checked> Read/);
+    assert.ok(!/data-feed="monoprix"/.test(card) && !/data-feed=""/.test(card), 'no switch where nothing is asked');
     assert.match(card, new RegExp('data-url="https://view\\.publitas\\.com/carrefour-tunisie/flyer/">View Carrefour flyer \\(' + P.dayText(ui.day(-10)) + ' – ' + P.dayText(ui.day(5)) + '\\) ↗</button>'));
     // How TuniSmart decides names the shops read online; the others have only the prices you see
     assert.match(html, /<p>Prices come from what you record \(shelf, receipt, memory or estimate\) and from the websites of Aziza and MG, read on this phone\. Aziza: official prices, current only while their published dates are valid \(undated: 3 days after a check\)\. MG: website prices, indicative only, never counted as current\./);
@@ -461,7 +463,7 @@ test('A2b-15: Settings › Online prices lists each shop\'s capability and note,
     change['feed-enable'](el({ 'data-feed': 'mg' }, { checked: false }));
     assert.deepEqual(calls.enabled, [['mg', false]]);
     assert.equal(off.mg, true);
-    assert.equal(toasts[toasts.length - 1].text, 'Prices of MG are no longer read online on this phone');
+    assert.equal(toasts[toasts.length - 1].text, 'MG is no longer read online on this phone — nothing is asked of its website');
     assert.deepEqual(ui.refreshed.slice(forced), [true], 'the settings are redrawn even with the switch focused');
     click['open-settings'](el({}));
     assert.match(ui.sheet.html, /data-feed="mg"> Read<\/label>/);
@@ -470,7 +472,7 @@ test('A2b-15: Settings › Online prices lists each shop\'s capability and note,
     click['open-settings'](el({}));
     assert.match(ui.sheet.html, /<p>Prices come only from what you record \(shelf, receipt, memory or estimate\)\. Each price shows where it came from and how old it is; old prices are flagged, never shown as current\. There is no live connection to any shop’s catalogue\.<\/p>/, 'every feed off: the original words');
     change['feed-enable'](el({ 'data-feed': 'aziza' }, { checked: true }));
-    assert.equal(toasts[toasts.length - 1].text, 'Prices of Aziza are read online on this phone');
+    assert.equal(toasts[toasts.length - 1].text, 'Aziza is read online on this phone again');
   });
   // without the online price checks: no card, the original texts
   withFakes({ pricefeed: null, sources: null }, () => {
@@ -787,7 +789,7 @@ test('A2b-R5 (review): Settings — no "Online prices" card without the price fe
     click['open-settings'](el({}));
     assert.match(ui.sheet.html, /There is no live connection to any shop’s catalogue: every shop has only the prices you see\.<\/p>/);
     change['feed-enable'](el({ 'data-feed': 'openprices' }, { checked: false }));
-    assert.equal(toasts[toasts.length - 1].text, 'Prices of Open Prices are no longer read online on this phone');
+    assert.equal(toasts[toasts.length - 1].text, 'Open Prices (community prices) is no longer read online on this phone');
     click['open-settings'](el({}));
     assert.match(ui.sheet.html, /<p>Prices come only from what you record \(shelf, receipt, memory or estimate\)\. Each price shows where it came from and how old it is; old prices are flagged, never shown as current\. There is no live connection to any shop’s catalogue\.<\/p>/);
   });
@@ -817,7 +819,7 @@ test('A2b-R6 (review): "Check prices now" — not offered with every feed off; a
     assert.equal(last(), 'Still checking the prices of Sunflower oil — what is found will show in its sheet');
     assert.match(open('oil'), />Check prices now<\/button>/, 'the button is free again');
     g.calls.check[0].cb({ productId: 'oil', shops: 1, promos: 0, best: { sellerId: 'mg', price: 4.35, unitLabel: '4.350 DT/L', statusLabel: 'Website price · indicative · checked just now' }, failed: [{ feed: 'aziza', result: 'busy' }], blocked: [] });
-    assert.equal(last(), 'Prices found online for Sunflower oil at 1 shop · best 4.350 DT/L at MG (Website price · indicative) · 1 source could not be checked', 'the late answer is still said');
+    assert.equal(last(), 'Prices found online for Sunflower oil at 1 shop · best 4.350 DT (4.350 DT/L) at MG (Website price · indicative) · 1 source could not be checked', 'the late answer is still said');
     // nothing found while a source was not read: never "none found — add one"
     click['feed-check'](el({ 'data-pid': 'sug' }));
     g.calls.check[1].cb({ productId: 'sug', shops: 0, promos: 0, best: null, failed: [{ feed: 'mg', result: 'error' }, { feed: 'carrefour', result: 'native-only' }], blocked: [] });

@@ -138,7 +138,8 @@
       // (integration) ... and its prices and promotions online (track A2a; design D10 "item added"), quietly: one check per
       // product newly on the list, queued one after the other; what is found shows in its sheet, on the Plan and in the deals.
       var PF = TS.pricefeed;
-      if (PF && typeof PF.checkProduct === 'function') results.forEach(function (r) {
+      // (B4) none when no source reads prices on this phone (Settings › Online prices): nothing would be asked
+      if (PF && typeof PF.checkProduct === 'function' && (typeof PF.anyOn !== 'function' || PF.anyOn())) results.forEach(function (r) {
         if (r.merged || !r.product) return;
         try { PF.checkProduct(r.product.id, { reason: 'added' }, function () { /* a check that fails (null) says nothing here */ }); } catch (e) { /* never blocks adding */ }
       });
@@ -171,10 +172,23 @@
       if ((!product || product.deleted) && (kind === 'catalogue' || kind === 'off')) {
         // An article the household already has a price for (the same shop code, or the same barcode) is that product:
         // picking it again under the shop's own name must not make a second product (product = the household's need).
+        // (fix A2) Only through a price the household entered, edited or picked, or a shop match the matcher is still
+        // sure of: a price written for a wrong match ("Huile cheveux …" as "Huile") never makes the pick that product —
+        // the article then becomes a product of its own.
         var sku = choice.sku ? String(choice.sku) : '', code = choice.barcode ? String(choice.barcode) : '';
+        var MT = TS.match;
+        var linked = function (owner, r) {
+          if (!r.feed || r.picked || r.editedAt || !MT || !MT.sure) return true;
+          var rsku = String(r.sku || '');
+          if (S.all('listItems').some(function (it) { var pf = it.pickedFrom; return it.productId === owner.id && pf && pf.feed === r.feed && String(pf.sku || '') === rsku; })) return true;
+          var art = { title: r.title || choice.name || '', brand: r.brand || choice.brand || '', barcode: r.barcode || choice.barcode || null };
+          if (r.packQty > 0 && r.packUnit && r.packUnit !== 'pack') { art.packQty = r.packQty; art.packUnit = r.packUnit; }
+          return MT.sure(owner, art);
+        };
         S.all('prices').some(function (r) {
           var same = (sku && choice.feed && choice.feed !== 'off' && r.feed === choice.feed && String(r.sku || '') === sku) || (code && String(r.barcode || '') === code);
           var owner = same ? S.get('products', r.productId) : null;
+          if (owner && !linked(owner, r)) owner = null;
           if (owner) product = owner;
           return !!owner;
         });

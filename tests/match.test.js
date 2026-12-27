@@ -191,3 +191,84 @@ test('Review: candidates() scores only the articles that share a word with the p
   // under 0.3 nothing is left out
   assert.equal(M.candidates({ name: 'Lait' }, null, unrelated.slice(0, 5), { min: 0 }).length, 5);
 });
+
+// ---------- fix A2: articles that share a head word with a staple but are something else ----------
+test('Fix A2: hair oils, vanilla sugar, desserts, chicory, spreads, viennoiseries, spice mixes and tins are never sure matches', () => {
+  const traps = [
+    ['Huile', 'Huile cheveux brillance intense', { brand: 'CAPILIA', sizeText: '250 ML' }],
+    ['Huile', 'Huile kératine soin réparateur', { brand: 'CAPILIA' }],
+    ['Huile', 'Huile soin éclat', { brand: 'CAPILIA' }], // a word the matcher does not know after "Huile"
+    ['Sucre', 'Lot de 4 sucres vanillés', { brand: 'DOUCEA', sizeText: '4X8G' }], // plural and accent: still "sucre vanillé"
+    ['Sucre', 'Sucre vanilliné en sachets', { brand: 'DOUCEA' }],
+    ['Café', 'Café chicorée soluble', { brand: 'KAHWIA' }],
+    ['Pâtes', 'Pâte spéculoos crunchy', { brand: 'BISKA' }],
+    ['Crème', 'Crème dessert caramel', { brand: 'LACTEA' }],
+    ['Crème', 'Crèmes desserts chocolat', { brand: 'LACTEA', sizeText: '4 X 100G' }],
+    ['Crème', 'Crème chantilly sucrée', { brand: 'LACTEA' }],
+    ['Pain', 'Pains au chocolat', { brand: 'BOULA', sizeText: '6PCS' }],
+    ['Chocolat', 'Chocolat instantané en poudre', { brand: 'CACAOLA' }],
+    ['Chocolat', 'Biscuit chocolat', { brand: 'CROKO' }], // a biscuit: "chocolat" is its flavour, not its kind
+    ['Poulet', 'Epices poulet rôti', { brand: 'BHARIA', sizeText: '90G' }],
+    ['Sardine', 'Sardines à la tomate', { brand: 'MARINO', sizeText: '125G' }], // a tin, not the fishmonger's sardines
+    ['Sardine', 'Sardines huile végétale', { brand: 'MARINO' }],
+    ['Poulet', 'Poulet rôti', { brand: 'VOLIA' }],
+    ['Lait', "Lait d'amande", { brand: 'LACTA' }],
+    ['Eau', 'Eau gazéifiée', { brand: 'SOURCIA' }]
+  ];
+  traps.forEach(([p, t, e]) => { const m = score(p, t, e); assert.ok(m.score < M.AUTO, p + ' vs ' + t + ': ' + m.score + ' ' + m.reasons.join(',')); });
+  // an unknown kind or a prepared fresh product stays a possible match (shown, never written alone)
+  [['Huile', 'Huile soin éclat'], ['Sardine', 'Sardines à la tomate'], ['Eau', 'Eau gazéifiée']].forEach(([p, t]) => assert.ok(score(p, t).score >= M.POSSIBLE, p + ' vs ' + t));
+  assert.ok(score('Huile', 'Huile soin éclat').reasons.indexOf('kind-unknown:soin') !== -1);
+  assert.ok(score('Sucre', 'Lot de 4 sucres vanillés').reasons.indexOf('other-thing:sucre vanille') !== -1);
+});
+
+test('Fix A2: the obvious articles stay sure matches — the type after the head is one the matcher knows', () => {
+  const sure = [
+    ['Huile', 'Huile de tournesol', { brand: 'SOLARA', sizeText: '1L', food: true }], ['Huile', 'Huile végétale', { brand: 'SOLARA' }],
+    ['Huile', "Huile d'olive extra vierge", { brand: 'OLEANA' }], ['Sucre', 'Sucre blanc', { brand: 'DOUCEA', sizeText: '1KG' }],
+    ['Sucre', 'Sucre en morceaux', { brand: 'DOUCEA' }], ['Lait', 'Lait demi-écrémé', { brand: 'LACTA', sizeText: '1L' }],
+    ['Lait', 'Lait entier UHT', { brand: 'LACTA' }], ['Café', 'Café moulu', { brand: 'KAHWIA', sizeText: '250G' }],
+    ['Café', 'Café bocal', { brand: 'KAHWIA' }], ['Café', 'Café soluble', { brand: 'KAHWIA' }], ['Pâtes', 'Pâtes farfalline', { brand: 'PASTARA' }],
+    ['Pâtes', 'Pâte penne complète', { brand: 'PASTARA' }], ['Pâtes', 'Pâtes alimentaires', { brand: 'PASTARA' }],
+    ['Crème', 'Crème fraîche épaisse', { brand: 'LACTA' }], ['Pain', 'Pain complet', { brand: 'BOULA' }],
+    ['Poulet', 'Poulet entier', { brand: 'VOLIA', sizeText: '1KG' }], ['Sardine', 'Sardines fraîches', {}],
+    ['Thon', "Thon entier à l'huile végétale", { brand: 'MARINO' }], ['Eau', 'Eau minérale naturelle', { brand: 'SOURCIA' }],
+    ['Spaghetti', 'Pâtes spaghetti', { brand: 'PASTARA' }], ['Gruyère', 'Fromage gruyère râpé', { brand: 'LAITIA' }],
+    // heads that name one thing keep their product lines; a phrase counts only where it starts at the head
+    ['Fromage', 'Fromage triangle', { brand: 'LAITIA' }], ['Lessive', 'Lessive color', { brand: 'LAVINO', food: false }],
+    ['Yaourt', 'Yaourt crème caramel', { brand: 'LAITIA' }], ['Gaufrette', 'Gaufrette crème caramel', { brand: 'CROKO' }],
+    ['Savon', "Savon au lait d'amande", { brand: 'EXEMPLE' }], ['Croquettes', 'Croquettes pour chat au poulet', { brand: 'MINOU', food: true }],
+    // a product named after the article is that article
+    ['Crème dessert', 'Crème dessert caramel', { brand: 'LACTEA' }], ['Huile cheveux brillance', 'Huile cheveux brillance', { brand: 'CAPILIA', food: false }],
+    ['Lait corporel', 'Lait corporel hydratant', { brand: 'CAPILIA', food: false }]
+  ];
+  sure.forEach(([p, t, e]) => { const m = score(p, t, e); assert.ok(m.score >= M.AUTO, p + ' vs ' + t + ': ' + m.score + ' ' + m.reasons.join(',')); });
+});
+
+test('Fix A2: the shop\'s own shelf (item.food) — a non-food article is never a food staple, a food article never a household staple', () => {
+  // the same article: sure by its words, never when the shop sells it as non-food
+  assert.ok(score("Huile d'olive", "Huile d'olive pour cheveux", { brand: 'CAPILIA' }).score >= M.AUTO, 'the words alone cannot tell');
+  const veto = score("Huile d'olive", "Huile d'olive pour cheveux", { brand: 'CAPILIA', food: false });
+  assert.equal(veto.score, 0); assert.ok(veto.reasons.indexOf('shop-category') !== -1); assert.equal(veto.categoryOk, false);
+  assert.equal(score('Sunflower oil', 'Huile de tournesol', { brand: 'SOLARA', food: false }).score, 0, 'in English too');
+  assert.equal(score('Huile', 'Huile cheveux brillance intense', { brand: 'CAPILIA', food: false }).score, 0);
+  assert.equal(score('Savon', 'Savon', { brand: 'EXEMPLE', food: true }).score, 0, 'the reverse: food is never the household soap');
+  assert.ok(score('Savon', 'Savon', { brand: 'EXEMPLE', food: false }).score >= M.AUTO);
+  // unknown shelf: the words decide
+  assert.ok(score('Huile', 'Huile de tournesol', { brand: 'SOLARA' }).score >= M.AUTO);
+});
+
+test('Fix A2: the usual pack size never makes a capped match sure; sure() sets the household\'s limits aside, not what the article is', () => {
+  const soin = M.score({ name: 'Huile', packQty: 250, packUnit: 'ml' }, null, { title: 'Huile soin éclat', brand: 'CAPILIA', sizeText: '250 ML' });
+  assert.equal(soin.score, 0.75); assert.ok(soin.reasons.indexOf('same-size') !== -1);
+  assert.equal(M.score({ name: 'Pain', packQty: 500, packUnit: 'g' }, null, { title: 'Pain de mie', brand: 'BOULA', sizeText: '500G' }).score, 0.75, 'before: 0.80');
+  assert.equal(M.score({ name: 'Huile', packQty: 1, packUnit: 'l' }, null, { title: 'Huile de tournesol', brand: 'SOLARA', sizeText: '1L' }).score, 0.93);
+  // limits say what to buy: an article outside them is still the product
+  const strict = { name: 'Huile', brand: 'SOLARA', pref: { mode: 'strict', excludedBrands: ['OLIVIA'], packMax: 2 } };
+  const other = { title: 'Huile de tournesol', brand: 'OLIVIA', sizeText: '5L' };
+  assert.ok(M.score(strict, null, other).score < M.AUTO);
+  assert.equal(M.sure(strict, other), true);
+  assert.equal(M.sure(strict, { title: 'Huile cheveux brillance intense', brand: 'CAPILIA' }), false);
+  assert.equal(M.sure({ name: 'Huile', pref: { preferredBrand: 'SOLARA' } }, { title: 'Huile', brand: 'SOLARA' }), true, 'the brand it prefers still counts');
+  assert.equal(typeof M.VERSION, 'number');
+});

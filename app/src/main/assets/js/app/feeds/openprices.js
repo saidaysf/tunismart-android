@@ -107,15 +107,18 @@
     if (!codes.length) return Promise.resolve({ result: 'not-found', items: [], note: 'No barcode known for this product' });
     var c = ctx.cache(), now = ctx.now;
     var byCode = (c && c.byCode) || {};
-    var all = [], errors = 0, asked = 0;
+    var all = [], errors = 0, asked = 0, refused = null, stop = false;
     var seq = Promise.resolve();
     codes.slice(0, MAX_CODES).forEach(function (code) {
       seq = seq.then(function () {
         var hit = byCode[code];
         if (hit && now - (hit.at || 0) < CACHE_MS) { all = all.concat(hit.items || []); return null; }
+        if (stop) return null;
         asked++;
         return ctx.request(lookupUrl(code), { accept: 'json', maxBytes: JSON_MAX }).then(function (r) {
-          if (!r.ok) { errors++; return; }
+          // (C1) Open Prices refused (a challenge page, or the back-off after one), or the request failed on the way (what
+          // a challenge page without CORS headers looks like in the app): no other barcode is asked now
+          if (!r.ok) { errors++; refused = refused || F().util.refusal(r, 'openprices'); if (refused || r.error) stop = true; return; }
           var items = null;
           try { items = parsePrices(JSON.parse(String(r.body || '').replace(/^\uFEFF/, '')), code, now); } catch (e) { items = null; }
           if (!items) { errors++; return; }
@@ -130,6 +133,7 @@
       });
     });
     return seq.then(function () {
+      if (!all.length && refused) return { result: 'blocked', items: [], note: F().util.refusalNote('Open Prices', refused, now), extra: F().util.refusalExtra(refused) };
       if (!all.length) return { result: errors && errors === asked ? 'error' : 'not-found', items: [], note: errors && errors === asked ? 'Open Prices could not be read' : 'No community price for this barcode' };
       var sellers = TS.store ? TS.store.all('sellers') : [];
       var used = [], elsewhere = [];

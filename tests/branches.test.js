@@ -160,7 +160,7 @@ test('retailer lists come from TS.pricefeed.branchesFrom when present (guarded),
   assert.deepEqual(rows.map((r) => r.name), ['Aziza Test Centre', 'Aziza']);
   assert.equal(rows[0].source, 'aziza'); assert.equal(rows[0].hours, 'Mo-Su 08:00-21:00', 'hours from OSM');
   close(rows[0].distanceKm, T.distanceKm(HOME, p), 1e-4, 'coordinates kept to 6 decimals (10 cm)');
-  assert.equal(seller('aziza').branch.id, 'az-1', 'the nearest branch, now from the retailer list, is used automatically');
+  assert.equal(T.branchOf(seller('aziza')).id, 'az-1', 'the nearest branch, now from the retailer list, is used automatically');
   asked = [];
   await BR.refresh('aziza');
   assert.deepEqual(asked, [], 'cached for a week');
@@ -177,11 +177,12 @@ test('setHome: rounded to about 10 m, other trip settings kept; then the nearest
   BR.setHome(HOME);
   await BR.refresh('osm');
   const az = seller('aziza');
-  assert.equal(az.branch.auto, true); assert.equal(az.branch.id, 'osm_n101'); assert.equal(az.updatedAt, before, 'automatic: keeps its change time');
-  assert.equal(seller('carrefour').branch.name, 'Carrefour Market');
-  assert.equal(seller('monoprix').branch.name, 'مونوبري');
-  assert.equal(seller('mg').branch.name, 'Magasin Général');
-  assert.equal(seller('benyaghlane').branch.name, 'BenYaghlene');
+  assert.equal(az.autoBranch.auto, true); assert.equal(az.autoBranch.id, 'osm_n101'); assert.equal(az.updatedAt, before, 'automatic: keeps its change time');
+  assert.equal(az.branch, undefined, 'B3: an automatic choice is never written where the household’s pick is');
+  assert.equal(T.branchOf(seller('carrefour')).name, 'Carrefour Market');
+  assert.equal(T.branchOf(seller('monoprix')).name, 'مونوبري');
+  assert.equal(T.branchOf(seller('mg')).name, 'Magasin Général');
+  assert.equal(T.branchOf(seller('benyaghlane')).name, 'BenYaghlene');
   assert.equal(seller('butcher').branch, undefined, 'single shops are not given a branch');
   assert.equal(seller('web').branch, undefined);
   assert.equal(seller('geant'), null, 'no shop is created by the automatic choice');
@@ -257,7 +258,7 @@ test('clearHome: distances go back to the typed km; automatic branches and the s
   BR.use('aziza', far);
   BR.clearHome();
   assert.equal(S.household().transport.home, null);
-  assert.equal(seller('carrefour').branch, null, 'automatic branch dropped');
+  assert.equal(T.branchOf(seller('carrefour')), null, 'automatic branch dropped'); assert.equal(seller('carrefour').autoBranch, null);
   assert.equal(seller('aziza').branch.id, 'osm_n103', 'the household’s own choice is kept');
   assert.deepEqual(S.meta('branchCache.osm').entries, {});
   assert.equal(BR.autoNearest(), 0);
@@ -537,13 +538,13 @@ test('Review: the nearest branch is chosen automatically only for the shop stand
   BR.setHome(HOME);
   await BR.refresh('osm');
   assert.equal(seller('cm2').branch, undefined, 'its place is the household’s choice: the typed 9 km stays');
-  assert.equal(seller('carrefour').branch.name, 'Carrefour Market', 'the chain’s own shop gets the nearest branch');
-  assert.equal(seller('mag').branch.name, 'Magasin Général', 'MG’s full name stands for the whole chain');
+  assert.equal(T.branchOf(seller('carrefour')).name, 'Carrefour Market', 'the chain’s own shop gets the nearest branch');
+  assert.equal(T.branchOf(seller('mag')).name, 'Magasin Général', 'MG’s full name stands for the whole chain');
   assert.deepEqual([BR.genericChainSeller(seller('cm2'), 'carrefour'), BR.genericChainSeller({ id: 's1', name: 'carrefour' }, 'carrefour')], [false, true]);
   const b = BR.list({ retailer: 'carrefour' })[0];
   S.patch('sellers', 'cm2', { branch: { id: b.id, name: b.name, lat: b.lat, lng: b.lng, source: 'osm', auto: true } }, { keepStamp: true });
   assert.equal(BR.autoNearest(), 1, 'an automatic branch written before is dropped');
-  assert.equal(seller('cm2').branch, null);
+  assert.equal(T.branchOf(seller('cm2')), null); assert.equal(T.pointOf(seller('cm2')), null, 'no longer used for distances');
   BR.use('cm2', b);
   assert.equal(BR.autoNearest(), 0); assert.equal(seller('cm2').branch.auto, false, 'a branch the household picks is kept');
 });
@@ -572,7 +573,7 @@ test('Review: a retailer list cached by TS.pricefeed is never re-dated here (its
   assert.equal(S.meta('branchCache.mg').fetchedAt, READ_AT, 'not re-dated: it would look fresh forever and never be read again');
   assert.equal(S.meta('branchCache.mg').asOf, '2023');
   assert.equal(BR.checkedAt().mg, READ_AT);
-  assert.equal(seller('mg').branch.id, 'mg-1', 'the list is used (nearest MG branch)');
+  assert.equal(T.branchOf(seller('mg')).id, 'mg-1', 'the list is used (nearest MG branch)');
   click('branch-open', { 'data-seller-id': 'mg' });
   await new Promise((res) => realSetTimeout(res, 5));
   assert.match(TS.branchsheet.state().status, /^MG store list: 1 branch \(list dated 2023\), checked \d+ \w+ · OpenStreetMap: 10 shops within 6 km/);
@@ -619,4 +620,38 @@ test('Review: map tiles go without a Referer inside the app (OSMF: native apps m
   assert.deepEqual([web.maxZoom, web.detectRetina, web.keepBuffer, web.updateWhenIdle, web.attribution], [19, false, 1, true, TS.map.ATTRIBUTION]);
   globalThis.TuniSmartNative = {};
   try { assert.equal(TS.map.tileOptions().referrerPolicy, 'no-referrer'); } finally { delete globalThis.TuniSmartNative; }
+});
+
+// ---------------------------------------------------------------- fixes after the milestone-2 review (FX3)
+test('B3: an automatic nearest branch never replaces a branch the household picked, even one picked on the other phone', async () => {
+  // What this phone would send (the store's change hook feeds the sync queue: a patch of the changed fields).
+  const sent = [], hook = S.hooks.onLocalChange;
+  S.hooks.onLocalChange = (c, doc, patch) => { if (c === 'sellers') sent.push({ id: doc.id, patch: JSON.parse(JSON.stringify(patch)) }); };
+  try {
+    await fresh();
+    // Phone B picked a Carrefour branch by hand; this phone (A) has not received it yet and chooses the nearest one itself.
+    const picked = Object.assign({ id: 'user_b', name: 'Carrefour picked on the other phone', source: 'user', auto: false, setAt: '2026-12-26T10:00:00Z' }, pt(-3000));
+    BR.setHome(HOME);
+    await BR.refresh('osm');
+    const auto = sent.filter((x) => x.id === 'carrefour');
+    assert.ok(auto.length > 0, 'the automatic choice is synced');
+    auto.forEach((x) => assert.ok(!('branch' in x.patch), 'never in the field of the household’s pick: ' + JSON.stringify(x.patch)));
+    // The server merges a patch made on an older copy field by field (push_records: data || patch): B's pick stays.
+    let server = { id: 'carrefour', name: 'Carrefour', type: 'supermarket', branch: picked };
+    auto.forEach((x) => { server = Object.assign({}, server, x.patch); });
+    assert.deepEqual(server.branch, picked);
+    // Back on this phone, B's pick (applied from sync) is the branch used, not the automatic one, and stays so.
+    S.put('sellers', Object.assign({}, seller('carrefour'), { branch: picked }), { remote: true });
+    assert.deepEqual([T.branchOf(seller('carrefour')).id, T.pointOf(seller('carrefour')).auto], ['user_b', false]);
+    assert.equal(BR.describe(seller('carrefour')).text, 'Carrefour picked on the other phone · 3.0 km from home', 'not “(nearest)”');
+    const row = BR.list({ retailer: 'carrefour' }).find((r) => r.chosen);
+    assert.deepEqual([row.id, row.auto], ['user_b', false], 'the picker shows it as the household’s choice');
+    sent.length = 0;
+    assert.equal(BR.autoNearest(), 0);
+    // Forget my home: the automatic choices go, the pick stays — and nothing is sent in its field.
+    BR.clearHome();
+    sent.forEach((x) => assert.ok(!('branch' in x.patch), JSON.stringify(x)));
+    assert.equal(seller('carrefour').branch.id, 'user_b');
+    assert.equal(T.branchOf(seller('aziza')), null, 'Aziza’s automatic branch is dropped');
+  } finally { S.hooks.onLocalChange = hook; }
 });

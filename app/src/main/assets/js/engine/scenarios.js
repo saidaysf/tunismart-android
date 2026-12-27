@@ -4,21 +4,25 @@
      1 'usual'    everything at the usual shop;
      2 'usual+1'  the usual shop and the one other shop that nets the most;
      3 'deals'    the usual shop and the shops with a useful deal on the list (TS.promos), as many as the optimiser keeps;
-     4 'alt'      everything at the best single other shop that prices at least half of the list.
+     4 'alt'      everything at the best single other shop that prices at least half of the list;
+   and the plan above (app-map §4.6, scenario 2 "the current best plan"): its own shops, each item where the plan buys it —
+   'plan' (way 2) when no way above has the same shops, else that way is marked .plan.
    The same items are counted in every scenario: an item a scenario's shops do not price is counted at the usual shop's price
    (or the plan's estimate when the usual shop has none) and the total is marked approximate (≈); items without any price
    are left out of all four and named. Verified saving: items moved off the usual shop priced like for like, current and
    verified / receipt / official at both shops (as the optimiser's comparable savings). Travel against the usual trip, one
    model for all four, the plan's: the route on the map (track B: TS.trip from home and the branches) when the plan uses it
    (home set, the usual shop on the map), else the radial model (O.transportCost).
-   Recommendation: the best net, except that each extra stop — and leaving the usual shop — must add at least the extra-stop
-   rule, and on foot a way more than the accepted walk out of the way (3 km by default) is not advised; when a richer
-   scenario nets more but is not advised, the reason says why.
+   Recommendation: the best net, the plan above included, by the plan's own rule — each extra stop, leaving the usual shop
+   and each stop outside the preferred shopping area must add at least the extra-stop rule; a way with more stops than the
+   trip settings allow, or (but the plan above) items without a price at its shops, or on foot more than the accepted walk
+   out of the way (3 km by default) is not advised; when a way that nets more — the plan above above all — is not advised,
+   the reason says why. A saving that rests on estimated or older prices carries "≈" and says how much of it is verified.
 
    compare(snapshot, listId, plan, { now }) → [scenario] with .recommended (key), .reason, .rule, .usualId, .unpriced
-     scenario = { key, title, sub, sellerIds, total, saving, verifiedSaving, verifiedItems, extra:{ cost, km, minutes, mode,
-                  walking, approx, assumed, source, text }, net, stops, extraKm, extraMinutes, unknown, unknownAtUsual,
-                  approx, moved, best }
+     scenario = { key, title, sub, sellerIds, total (goods only), saving, verifiedSaving, verifiedItems, extra:{ cost, km,
+                  minutes, mode, walking, approx, assumed, source, text }, net, stops, extraKm, extraMinutes, unknown,
+                  unknownAtUsual, approx, moved, plan, best }
    An empty array when there is nothing to compare (no usual shop, no price at another shop). Memoised per snapshot. */
 (function (root) {
   'use strict';
@@ -33,7 +37,8 @@
   var MAX_OTHERS = 8;       // other shops tried for scenarios 2 and 4, ranked by what they could save
   var MAX_DEAL_SHOPS = 3;   // deal shops added to the usual one in scenario 3
   var MIN_COVER = 0.5;      // "everything at X": X prices at least half of the priced items
-  var ORDER = { usual: 0, 'usual+1': 1, deals: 2, alt: 3 };
+  var ORDER = { usual: 0, plan: 1, 'usual+1': 2, deals: 3, alt: 4 };
+  var CAR_KMH = 30;         // "about n min" by car, taxi or louage without the map (TS.trip's carKmh)
   var EPS = 1e-9;
 
   function alive(a) { return (a || []).filter(function (d) { return d && !d.deleted; }); }
@@ -92,10 +97,12 @@
         if (out.every(Boolean)) return out;
       } catch (e) { /* the radial model below */ }
     }
-    var walking = t.mode === 'walk', kmh = U.num(t.walkKmh, 4.5) || 4.5;
+    // (minutes on foot at the walking speed; by car, taxi or louage at TS.trip's car speed, as on the map)
+    var walking = t.mode === 'walk', carKmh = U.num(T && T.DEFAULTS && T.DEFAULTS.carKmh, CAR_KMH) || CAR_KMH;
+    var kmh = walking ? U.num(t.walkKmh, 4.5) || 4.5 : carKmh;
     return idsList.map(function (ids) {
       var x = O.transportCost(ids, sellers, t);
-      return { source: 'plan', km: x.km, cost: x.cost, minutes: walking ? x.km / kmh * 60 : null, walking: walking, mode: t.mode || 'car',
+      return { source: 'plan', km: x.km, cost: x.cost, minutes: x.km / kmh * 60, walking: walking, mode: t.mode || 'car',
         assumed: x.assumedDistance.length > 0 };
     });
   }
@@ -105,10 +112,12 @@
     if (Math.abs(km) < 0.05) km = 0;
     if (Math.abs(cost) < 0.0005) cost = 0;
     var word = a.source === 'trip' && a.mode === 'car' ? 'fuel' : 'travel';
+    // The extra time, on foot and by car alike (spec §7: additional distance and time).
+    var time = km > 0 && minutes !== null && Math.round(minutes) >= 1 ? ' (about ' + Math.round(minutes) + ' min)' : '';
     var text;
-    if (a.walking) text = km > 0 ? '+' + trim(km) + ' km on foot' + (minutes > 0 ? ' (about ' + Math.round(minutes) + ' min)' : '') : km < 0 ? trim(-km) + ' km less on foot' : 'no extra walking';
+    if (a.walking) text = km > 0 ? '+' + trim(km) + ' km on foot' + time : km < 0 ? trim(-km) + ' km less on foot' : 'no extra walking';
     else if (km === 0 && cost === 0) text = 'no extra travel';
-    else text = (km > 0 ? '+' + trim(km) + ' km · ' : km < 0 ? trim(-km) + ' km less · ' : '') + word + ' ' + (cost < 0 ? '−' + dt(-cost) : dt(cost));
+    else text = (km > 0 ? '+' + trim(km) + ' km' + time + ' · ' : km < 0 ? trim(-km) + ' km less · ' : '') + word + ' ' + (cost < 0 ? '−' + dt(-cost) : dt(cost));
     return { cost: cost, km: km, minutes: minutes === null ? null : Math.round(minutes), mode: a.mode, walking: a.walking, approx: true,
       assumed: !!(a.assumed || base.assumed), source: a.source, word: word, text: text + (a.assumed ? ' (distance assumed)' : '') };
   }
@@ -116,9 +125,8 @@
   function measure(r, rows, ref, usual) {
     var goods = 0, unknown = 0, atUsual = 0, approx = false, vs = 0, vn = 0, moved = 0;
     rows.forEach(function (row) {
-      var sid = r.lines[row.id];
-      if (!sid) { goods += ref[row.id]; unknown++; if (row.bySeller[usual]) atUsual++; return; }
-      var c = row.bySeller[sid];
+      var sid = r.lines[row.id], c = sid ? row.bySeller[sid] : null;
+      if (!c) { goods += ref[row.id]; unknown++; if (row.bySeller[usual]) atUsual++; return; }
       goods += c.cost;
       if (!firm(c) || row.mixed) approx = true;
       if (sid === usual) return;
@@ -194,7 +202,16 @@
       dealShops = Object.keys(dsave).sort(function (a, b) { return dsave[b] - dsave[a]; }).slice(0, MAX_DEAL_SHOPS);
     }
     var r3 = dealShops.length ? run(rows, [usual].concat(dealShops), usual, sellers, t) : null;
-    runs = runs.concat(s2, s4, r3 ? [r3] : []);
+    // The plan above (app-map §4.6, scenario 2 "the current best plan"): its own shops and the shop it buys each item at,
+    // measured as every other way is.
+    var planLines = {}, planIds = [];
+    (plan.stops || []).forEach(function (st) {
+      if (!st.lines || !st.lines.length) return;
+      planIds.push(st.sellerId);
+      st.lines.forEach(function (l) { planLines[l.itemId] = st.sellerId; });
+    });
+    var rp = planIds.length ? { pool: planIds, res: null, lines: planLines, visited: planIds } : null;
+    runs = runs.concat(s2, s4, r3 ? [r3] : [], rp ? [rp] : []);
 
     // Travel: one model for every way, the plan's (the map when the plan measures trips there, else the radial model).
     var travels = travelsOf(runs.map(function (r) { return r.visited; }), s, t, sellers, usual, PR);
@@ -210,7 +227,7 @@
       return { key: key, title: '', sub: '', sellerIds: r.visited.slice(), total: m.goods, saving: Math.abs(saving) < 0.0005 ? 0 : saving,
         verifiedSaving: m.verifiedSaving, verifiedItems: m.verifiedItems, extra: ex, net: key === 'usual' ? 0 : saving - ex.cost,
         stops: r.visited.length, extraKm: ex.km, extraMinutes: ex.minutes, unknown: m.unknown, unknownAtUsual: m.atUsual, approx: m.approx,
-        moved: m.moved, best: false, lines: r.lines };
+        moved: m.moved, plan: key === 'plan', best: false, lines: r.lines };
     }
     function bestOf(list) {
       return list.sort(function (a, b) { return b.net - a.net || a.unknown - b.unknown || b.verifiedSaving - a.verifiedSaving; })[0] || null;
@@ -221,14 +238,20 @@
     var four = bestOf(s4.map(function (r) { return scenario('alt', r); }));
     // The same shops twice are one scenario (kept in this order).
     var seen = {};
-    seen[out[0].sellerIds.slice().sort().join('|')] = true;
+    seen[out[0].sellerIds.slice().sort().join('|')] = out[0];
     [two, three, four].forEach(function (sc) {
       if (!sc) return;
       var k = sc.sellerIds.slice().sort().join('|');
       if (seen[k]) return;
-      seen[k] = true;
+      seen[k] = sc;
       out.push(sc);
     });
+    // The plan above: the way with its shops is marked (the same choice of shop per item), else it is added as way 2.
+    if (rp) {
+      var pk = planIds.slice().sort().join('|');
+      if (seen[pk]) seen[pk].plan = true;
+      else out.splice(1, 0, scenario('plan', rp));
+    }
 
     // Titles.
     var U0 = nameOf(sellers, usual);
@@ -237,7 +260,7 @@
       if (sc.key === 'usual') {
         sc.title = 'Everything at ' + U0;
         sc.sub = 'your usual shop' + (sc.unknown ? ' · ' + plural(sc.unknown, 'item') + ' not priced there: counted at an estimate (≈)' : '');
-      } else if (sc.key === 'alt') {
+      } else if (sc.key === 'alt' || (sc.key === 'plan' && sc.sellerIds.length === 1)) {
         var X = nameOf(sellers, sc.sellerIds[0]);
         sc.title = 'Everything at ' + X;
         sc.sub = sc.unknown ? plural(sc.unknown, 'item') + ' not priced at ' + X + ': counted at ' + U0 + '’s price' + (sc.unknownAtUsual < sc.unknown ? ' or an estimate' : '') + ' (≈)'
@@ -251,56 +274,84 @@
         var others = sc.moved - n, at = extraShops.length === 1 ? ' at ' + nameOf(sellers, extraShops[0]) : '';
         sc.sub = sc.key === 'deals' ? 'every useful deal' + (n ? ' (' + plural(n, 'deal') + (others > 0 ? ' and ' + plural(others, 'other item') : '') + ')' : '')
           : n ? plural(n, 'deal') + (others > 0 ? ' and ' + plural(others, 'other item') : '') + at : plural(sc.moved, 'item') + ' cheaper' + at;
+        // (the plan above without the usual shop may leave an item it prices unbought there: counted at its price, ≈)
+        if (sc.unknown) sc.sub += ' · ' + plural(sc.unknown, 'item') + ' not priced there: counted at ' + U0 + '’s price' + (sc.unknownAtUsual < sc.unknown ? ' or an estimate' : '') + ' (≈)';
       }
     });
     if (out.length < 2) return empty('No other way to buy this list saves anything.');
 
-    // Recommendation: from the usual shop, a scenario wins only when it nets at least the rule more per extra stop
-    // (and the rule for leaving the usual shop altogether).
-    // A scenario that leaves items without a price at its shops ("everything at X" counts them at the usual price) is shown,
-    // never advised: what those items cost there is not known.
-    var gaps = function (sc) { return sc.unknownAtUsual > 0; };
+    // Recommendation, by the plan's own rule (optimizer.js): from the usual shop, a way wins only when it nets at least the
+    // rule more per extra stop, the rule for leaving the usual shop altogether and the rule again for each stop outside the
+    // preferred shopping area — so the plan above, the best by that rule, is the advice unless a case below rules it out.
+    // A way that leaves items without a price at its shops ("everything at X" counts them at the usual price) is shown,
+    // never advised: what those items cost there is not known. (Not the plan above: it has planned them, and says so.)
+    var gaps = function (sc) { return !sc.plan && sc.unknownAtUsual > 0; };
     // On foot nothing is charged, so the effort is weighed instead (spec §6): a way that adds more than the walk the
     // household accepts out of its way (track B's setting, 3 km by default) is shown, never advised.
     var cap = PR && PR.walkCapOf ? PR.walkCapOf(s) : 3;
     var far = function (sc) { return !!(sc.extra && sc.extra.walking && sc.extra.km > cap + EPS); };
+    // More stops than the trip settings allow (the plan keeps to them): shown, never advised.
+    var maxStops = Math.max(1, Math.round(U.num(plan.settings && plan.settings.maxStops, U.num(t.maxStops, 4))));
+    var over = function (sc) { return sc.stops > maxStops; };
+    var zone = U.key(t.preferredZone || '');
+    var outside = function (sc) {
+      return zone ? sc.sellerIds.filter(function (x) { var z = sellers[x]; return !!(z && z.type !== 'online' && U.key(z.zone || '') !== zone); }).length : 0;
+    };
+    var ok = function (sc) { return !gaps(sc) && !far(sc) && !over(sc); };
     var best = out[0];
     var wins = function (sc, than) {
-      var needed = rule * Math.max(0, sc.stops - than.stops) + (than.key === 'usual' && sc.key === 'alt' ? rule : 0);
+      var needed = Math.max(rule * Math.max(0, sc.stops - than.stops), than.key === 'usual' ? rule : 0) + rule * Math.max(0, outside(sc) - outside(than));
       return sc.net > than.net + EPS && sc.net - than.net >= needed - EPS;
     };
-    out.slice().sort(function (a, b) { return a.stops - b.stops || ORDER[a.key] - ORDER[b.key]; }).forEach(function (sc) {
-      if (sc !== best && !gaps(sc) && !far(sc) && wins(sc, best)) best = sc;
+    out.slice().sort(function (a, b) { return a.stops - b.stops || (b.plan ? 1 : 0) - (a.plan ? 1 : 0) || ORDER[a.key] - ORDER[b.key]; }).forEach(function (sc) {
+      if (sc !== best && ok(sc) && wins(sc, best)) best = sc;
     });
     best.best = true;
-    // A scenario that nets more than the advice, but by less than the rule asks: named, with why it is not the advice.
-    var close = out.filter(function (sc) { return sc !== best && !gaps(sc) && !far(sc) && sc.net > best.net + 0.005; }).sort(function (a, b) { return b.net - a.net; })[0] || null;
-    var unsure = out.filter(function (sc) { return gaps(sc) && wins(sc, best); })[0] || null; // would be advised with its prices known
-    var distant = out.filter(function (sc) { return far(sc) && !gaps(sc) && wins(sc, best); })[0] || null; // would be advised if it were nearer
+    // Ways that net more than the advice, with why they are not the advice (the plan above apart: said below).
+    var others = out.filter(function (sc) { return !sc.plan; });
+    var close = others.filter(function (sc) { return sc !== best && ok(sc) && sc.net > best.net + 0.005; }).sort(function (a, b) { return b.net - a.net; })[0] || null; // by less than the rule asks
+    var unsure = others.filter(function (sc) { return gaps(sc) && !over(sc) && wins(sc, best); })[0] || null; // would be advised with its prices known
+    var distant = others.filter(function (sc) { return far(sc) && !gaps(sc) && !over(sc) && wins(sc, best); })[0] || null; // would be advised if it were nearer
+    var many = others.filter(function (sc) { return over(sc) && wins(sc, best); })[0] || null; // would be advised with more stops allowed
+    // The plan above, when it nets more than the advice: always named, with why it is not the advice.
+    var mine = out.filter(function (sc) { return sc.plan; })[0] || null;
+    var mineWhy = mine && mine !== best && mine.net > best.net + 0.005 ? (far(mine) ? 'far' : over(mine) ? 'many' : 'rule') : null;
+    // A saving worked out from a total that rests on estimated or older prices (this way's or the usual one's) carries "≈",
+    // and the advice says how much of it rests on verified prices — none too (spec §3: an estimate never reads as verified).
+    var ap = function (sc) { return sc.approx || out[0].approx ? '≈ ' : ''; };
+    var sure = function (sc) { return ap(sc) && sc.saving > 0 ? ' (' + (sc.verifiedItems ? dt(sc.verifiedSaving) + ' of it' : 'none of it') + ' on verified prices)' : ''; };
+    var named = function (sc) { return sc.title + (sc.plan && sc.key !== 'usual' ? ' (the plan above)' : ''); };
     var idx = out.indexOf(best) + 1, reason;
     if (best.key === 'usual') {
-      reason = 'Stay at ' + U0 + ': ' + (close ? 'no other way saves at least ' + dt(rule) + ' per extra stop after travel.'
-        : distant ? 'the ways that save more are too far out of your way on foot.' : 'no other way saves money after the extra travel.');
+      reason = 'Stay at ' + U0 + ': ' + (close || mineWhy === 'rule' ? 'no other way saves at least ' + dt(rule) + ' per extra stop after travel.'
+        : distant || mineWhy === 'far' ? 'the ways that save more are too far out of your way on foot.'
+          : many || mineWhy === 'many' ? 'the ways that save more need more stops than your trip settings allow.' : 'no other way saves money after the extra travel.');
     } else if (best.extra.walking) {
-      reason = 'Go with ' + idx + ': ' + best.title + ' saves ' + dt(best.saving) + ' for ' + best.extra.text + '.';
+      reason = 'Go with ' + idx + ': ' + named(best) + ' saves ' + ap(best) + dt(best.saving) + sure(best) + ' for ' + best.extra.text + '.';
     } else {
-      reason = 'Go with ' + idx + ': ' + best.title + ' saves ' + dt(best.saving) + (best.extra.cost > 0 ? ', ' + dt(best.extra.cost) + ' of it on ' + best.extra.word : '') +
-        ' — ' + dt(best.net) + ' net.';
+      // (as the trip verdicts word it: what the goods save, then what the trip costs on top, then the net)
+      var cost = best.extra.cost;
+      reason = 'Go with ' + idx + ': ' + named(best) + (best.saving >= 0 ? ' is ' + ap(best) + dt(best.saving) + ' cheaper' + sure(best) : ' costs ' + ap(best) + dt(-best.saving) + ' more') +
+        (cost > 0 ? '; the extra ' + best.extra.word + ' costs ' + dt(cost) : cost < 0 ? (best.saving >= 0 ? ' and' : ' but') + ' its trip costs ' + dt(-cost) + ' less' : '') +
+        ' — ' + ap(best) + dt(best.net) + ' net.';
     }
-    if (unsure) {
-      reason += ' ' + unsure.title + ' could net ' + dt(unsure.net) + ', but ' + plural(unsure.unknown, 'item') + ' of this list ' + (unsure.unknown === 1 ? 'has' : 'have') + ' no price there.';
-    }
-    if (distant) {
-      reason += ' ' + distant.title + ' would save ' + dt(distant.saving) + ' for ' + distant.extra.text + ' — more than ' + trim(cap) + ' km out of your way.';
-    }
-    if (close) {
-      var more = close.stops - best.stops;
-      reason += ' ' + close.title + ' nets only ' + dt(close.net - best.net) + ' more' +
-        (more > 0 ? ' for ' + (more === 1 ? 'one more stop' : more + ' more stops') : close.key === 'alt' ? ' without your usual shop' : '') + ' — below your ' + dt(rule) + ' rule.';
-    }
-    // The plan above may differ (it buys an item where a price is known rather than count it at an estimate): said.
-    var planIds = (plan.stops || []).filter(function (st) { return st.lines && st.lines.length; }).map(function (st) { return st.sellerId; });
-    if (planIds.length && planIds.slice().sort().join('|') !== best.sellerIds.slice().sort().join('|')) {
+    var unsureText = function (sc) { return ' ' + named(sc) + ' could net ' + ap(sc) + dt(sc.net) + ', but ' + plural(sc.unknown, 'item') + ' of this list ' + (sc.unknown === 1 ? 'has' : 'have') + ' no price there.'; };
+    var distantText = function (sc) { return ' ' + named(sc) + ' would save ' + ap(sc) + dt(sc.saving) + ' for ' + sc.extra.text + ' — more than ' + trim(cap) + ' km out of your way.'; };
+    var manyText = function (sc) { return ' ' + named(sc) + ' would net ' + ap(sc) + dt(sc.net) + ' with ' + plural(sc.stops, 'stop') + ' — more than the ' + maxStops + ' your trip settings allow.'; };
+    var closeText = function (sc) {
+      var more = sc.stops - best.stops;
+      return ' ' + named(sc) + ' nets only ' + ap(sc) + dt(sc.net - best.net) + ' more' +
+        (more > 0 ? ' for ' + (more === 1 ? 'one more stop' : more + ' more stops') : sc.sellerIds.indexOf(usual) === -1 && best.sellerIds.indexOf(usual) !== -1 ? ' without your usual shop' : '') +
+        ' — below your ' + dt(rule) + ' rule' + (outside(sc) > outside(best) ? ' (counted again for each stop outside your preferred shopping area)' : '') + '.';
+    };
+    if (unsure) reason += unsureText(unsure);
+    if (distant) reason += distantText(distant);
+    if (many) reason += manyText(many);
+    if (close) reason += closeText(close);
+    if (mineWhy) reason += mineWhy === 'far' ? distantText(mine) : mineWhy === 'many' ? manyText(mine) : closeText(mine);
+    // The plan above, not the advice and netting no more (it buys an item where a price is known rather than count it at an
+    // estimate, or keeps to a rule of the household's products): said.
+    else if (mine && mine !== best) {
       // Items the plan buys where this way has no price for them (it counts them at an estimate).
       var also = [];
       plan.stops.forEach(function (st) {

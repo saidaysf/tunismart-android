@@ -100,7 +100,7 @@ function install() {
   await page.waitForTimeout(400);
   const calls = await page.evaluate(() => window.__calls.check);
   ok('Check prices now asks the price feed (manual)', calls.length === 1 && calls[0][0] === pid && calls[0][1].reason === 'manual', JSON.stringify(calls));
-  ok('its result is said in a toast', /Prices found online for .* at 2 shops · 1 promotion · best 1\.200 DT\/L at Aziza · Monoprix: no price online/.test(await page.textContent('#toastText')), await page.textContent('#toastText'));
+  ok('its result is said in a toast', /Prices found online for .* at 2 shops · 1 promotion · best 1\.200 DT \(1\.200 DT\/L\) at Aziza · Monoprix: no price online/.test(await page.textContent('#toastText')), await page.textContent('#toastText'));
   await page.click('#sheetBody input[data-change="feed-watch"]');
   await page.waitForTimeout(200);
   ok('Watch promotions sets the product', await page.evaluate((p) => TS.store.get('products', p).watchPromos === true, pid) && /are watched/.test(await page.textContent('#toastText')));

@@ -39,6 +39,40 @@
   function round3(n) { return U.round(Number(n), 3); }
   function clean(s, max) { return String(s === null || s === undefined ? '' : s).replace(/[\u0000-\u001f\u007f\u202a-\u202e]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max || 160); }
   function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+  // ---------- sites that refuse (C1, C2) ----------
+  /** When a site that refused may be asked again, as the app says it: "10:31" (rounded up to the minute), "tomorrow 01:30"
+      (a back-off lasts 6 h at most); '' when unknown. */
+  function untilText(ms, now) {
+    if (!(ms > 0)) return '';
+    var d = new Date(Math.ceil(ms / 60000) * 60000), t = pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+    return dayOf(d.getTime()) === dayOf(nowMs(now)) ? t : 'tomorrow ' + t;
+  }
+  /** A site's refusal in an answer of ctx.request: { why: 'blocked' | 'slow', until } — its challenge page, a 429 / 503,
+      or a request held back while TS.net backs off from the site's group (until: epoch ms, 0 when unknown) — else null. */
+  function refusal(r, group) {
+    var N = NET();
+    if (!r || r.ok || !N) return null;
+    var why = N.blockedBy && N.blockedBy(r) ? 'blocked' : r.status === 429 || r.status === 503 ? 'slow' : r.error === 'rate_limited' ? '' : null;
+    if (why === null) return null;
+    var b = N.backoff ? N.backoff(group) : null;
+    return { why: why || (b ? b.why : 'blocked'), until: b ? b.until : 0 };
+  }
+  /** Its words: "MG’s website refused automated checks — next try after 10:31", "… asked us to slow down until 10:31". */
+  function refusalNote(site, ref, now) {
+    var t = untilText(ref && ref.until, now);
+    if (ref && ref.why === 'slow') return site + ' asked us to slow down' + (t ? ' until ' + t : '');
+    return site + ' refused automated checks' + (t ? ' — next try after ' + t : '');
+  }
+  /** What a lookup's state keeps of it ({ why, until }), for the item sheet and the summary. */
+  function refusalExtra(ref) { var x = { why: ref.why }; if (ref.until > 0) x.until = ref.until; return x; }
+  /** Why an answer gives no list, in the codes a store list reports (F1): blocked, native-only, offline, busy, error. */
+  function failureOf(r, group) {
+    if (refusal(r, group)) return 'blocked';
+    var e = r && r.error;
+    return e === 'native-only' || e === 'offline' ? e : e === 'busy' || e === 'budget' ? 'busy' : 'error';
+  }
 
   /** Stable id of a feed record: the same on every phone for the same product, article, validity and price. */
   function recordId(feed, productId, sku, validFrom, price) {
@@ -87,6 +121,11 @@
     if (on) delete off[id]; else off[id] = true;
     S().setMeta('feedsOff', off);
     return !off[id];
+  }
+  /** (B4) Can a check read any price? A connector that reads prices (not one whose shop refuses that: Carrefour) switched
+      on, its shop not removed. With none, checkProduct asks nothing and says so (summary.off). */
+  function anyOn() {
+    return feedList().some(function (f) { return !f.blocked && enabled(f.id) && !(f.retailer && S() && sellerRemoved(f.retailer)); });
   }
 
   // ---------- one operation (a pass or a check) ----------
@@ -247,7 +286,10 @@
     }
     out = out.slice(0, MAX_PER_FEED);
     out.forEach(function (it) {
-      op.records.push(recordFor(product, it, feed.id, op));
+      var rec = recordFor(product, it, feed.id, op);
+      // (fix A2) the article the household picked for this product: never removed by recheck()
+      if (pick && pick.feed === feed.id && String(pick.sku) === String(it.sku)) rec.picked = true;
+      op.records.push(rec);
       if (it.barcode) { var m = op.matched[product.id] = op.matched[product.id] || []; if (m.indexOf(String(it.barcode)) === -1) m.push(String(it.barcode)); }
     });
     return { written: out.length, possible: possible, upcoming: upcoming };
@@ -289,11 +331,18 @@
     return touched;
   }
 
+  function emptySummary(productId) { return { productId: productId, shops: 0, promos: 0, best: null, card: null, failed: [], blocked: [], refused: [] }; }
+  /** The name a summary gives a feed's source: the household's shop, else the sources table's ('Open Prices'). */
+  function feedName(f) {
+    var id = feeds[f] ? feeds[f].retailer : '', s = id && S() ? S().get('sellers', id) : null;
+    var src = !(s && s.name) && TS.sources && TS.sources.get ? TS.sources.get(id || f) : null;
+    return (s && s.name) || (src && src.name) || id || f;
+  }
   function summaryOf(productId, op, touched) {
     var P = TS.prices, product = S().get('products', productId);
     var cat = product ? product.category : '';
     var mine = touched.filter(function (r) { return r && r.productId === productId; });
-    var shops = {}, promos = 0, sure = [], site = [];
+    var shops = {}, promos = 0, sure = [], site = [], cards = [];
     mine.forEach(function (r) {
       // prices valid today: current ones, and website prices (kind 'online': indicative, and said so in statusLabel) —
       // never an old price (a community price seen months ago) nor one not active today
@@ -301,21 +350,37 @@
       var st = statusFor(r, op.now, cat);
       if (!st.current && st.kind !== 'online') return;
       shops[r.sellerId] = 1;
-      if (st.current && r.promo && r.promo.kind && (!P || P.promoActive(r, new Date(op.now), cat))) promos++;
+      var active = !!(r.promo && r.promo.kind && (!P || P.promoActive(r, new Date(op.now), cat)));
+      // (B1) a card / minimum-spend price the household has not confirmed ("We qualify": promo.met) is neither a promotion
+      // it gets nor a price it pays (the plan uses the regular price): told apart, "with the Aziza card", never the best
+      if (active && r.promo.kind === 'conditional' && !r.promo.met) { cards.push({ r: r, st: st }); return; }
+      if (st.current && active) promos++;
       (st.current ? sure : site).push({ r: r, st: st });
     });
     // the best among the current prices; a website price only when there is none
-    var best = bestOf(sure.length ? sure : site, op, cat);
-    var failed = [], blocked = [];
+    var best = bestOf(sure.length ? sure : site, op, cat), cb = bestOf(cards, op, cat), card = null;
+    if (cb) {
+      var cp = cards.filter(function (x) { return x.r.sellerId === cb.sellerId && x.r.price === cb.price; })[0].r.promo;
+      var cond = cp.loyalty ? 'the ' + cp.loyalty : (P && P.conditionText ? P.conditionText(cp.condition) : cp.condition);
+      card = { sellerId: cb.sellerId, price: cb.price, unitLabel: cb.unitLabel, condition: cond || 'a card or minimum spend' };
+    }
+    var failed = [], blocked = [], refused = [];
     var states = op.states[productId] || {};
     Object.keys(states).forEach(function (f) {
-      var s = states[f];
-      if (s.result === 'blocked') { var rid = feeds[f] ? feeds[f].retailer : f; if (blocked.indexOf(rid) === -1) blocked.push(rid); }
-      else if (s.result === 'error' || s.result === 'offline' || s.result === 'native-only' || s.result === 'busy') failed.push({ feed: f, result: s.result });
+      var s = states[f], fd = feeds[f];
+      if (s.result === 'blocked') {
+        // a shop whose prices are never read (Carrefour's terms), or a website that refused this check (C1, C2: with the
+        // time it may be asked again)
+        if (fd && fd.blocked) { if (fd.retailer && blocked.indexOf(fd.retailer) === -1) blocked.push(fd.retailer); }
+        else {
+          var soon = s.until > op.now;
+          refused.push({ feed: f, retailer: fd ? fd.retailer || '' : '', name: feedName(f), why: s.why || 'blocked', until: soon ? s.until : null, next: soon ? untilText(s.until, op.now) : '' });
+        }
+      } else if (s.result === 'error' || s.result === 'offline' || s.result === 'native-only' || s.result === 'busy') failed.push({ feed: f, result: s.result });
     });
     // shops with no feed that refuse automated reading (Monoprix) — unless the household removed that shop
     (TS.sources ? TS.sources.list() : []).forEach(function (r) { if (r.blocked && !r.feed && !sellerRemoved(r.id) && blocked.indexOf(r.id) === -1) blocked.push(r.id); });
-    return { productId: productId, shops: Object.keys(shops).length, promos: promos, best: best, failed: failed, blocked: blocked };
+    return { productId: productId, shops: Object.keys(shops).length, promos: promos, best: best, card: card, failed: failed, blocked: blocked, refused: refused };
   }
   /** The lowest price per unit of these records ([{ r, st }]), compared on one base only: the measured base most of them
       share (a price per pack never "beats" a price per litre). */
@@ -356,9 +421,11 @@
       connectors run and nothing is picked. */
   function checkFeed(feed, product, op, opts, inPass) {
     var pid = product.id;
-    if (!enabled(feed.id)) { setState(op, pid, feed.id, 'off', 0, 'Turned off on this phone'); return Promise.resolve(); }
     if (feed.retailer && sellerRemoved(feed.retailer)) { setState(op, pid, feed.id, 'off', 0, 'Shop removed from your shops'); return Promise.resolve(); }
+    // a shop whose prices are never read (Carrefour's terms) says so whatever its switch (C3: the switch governs its flyer
+    // list and store list); nothing is asked either way
     if (feed.blocked) { setState(op, pid, feed.id, 'blocked', 0, feed.blockedNote || 'This shop refuses automated price reading'); return Promise.resolve(); }
+    if (!enabled(feed.id)) { setState(op, pid, feed.id, 'off', 0, 'Turned off on this phone'); return Promise.resolve(); }
     if (inPass && !feed.background) return Promise.resolve();
     if (offline()) { setState(op, pid, feed.id, 'offline', 0, 'No connection'); return Promise.resolve(); }
     var ctx = makeCtx(feed, op);
@@ -384,10 +451,13 @@
       op.pick = { feed: String(opts.pick.feed), sku: String(opts.pick.sku), productId: productId };
     }
     var product = S() && S().get('products', productId);
-    if (!product) return Promise.resolve({ productId: productId, shops: 0, promos: 0, best: null, failed: [], blocked: [] });
+    if (!product) return Promise.resolve(emptySummary(productId));
+    // (B4) no source reads prices (every switch off, or their shops removed): each connector only notes why, nothing is
+    // asked, and the summary says that no check ran (summary.off) — the messages then say nothing
+    var none = !anyOn();
     var seq = Promise.resolve();
     feedList().forEach(function (feed) { seq = seq.then(function () { return checkFeed(feed, product, op, opts); }); });
-    return seq.then(function () { return summaryOf(productId, op, commit(op)); });
+    return seq.then(function () { var sum = summaryOf(productId, op, commit(op)); if (none) sum.off = true; return sum; });
   }
 
   /** Products the quiet pass looks after: items still to buy on the lists, and products whose promotions are watched. */
@@ -408,10 +478,74 @@
     return op.now - (Date.parse(s.at) || 0) >= STALE_MS;
   }
 
+  // ---------- (fix A2) earlier automatic matches checked again ----------
+  /** Sources a connector writes on its own (the price form never offers them). */
+  var AUTO_SOURCES = { official: 1, online: 1, community: 1 };
+  /** A stored record as the article it was written for, with the shop's shelf (food, category) of that article when it
+      is still among the cached ones (`art`). */
+  function articleOf(r, art) {
+    art = art || {};
+    var a = { title: r.title || art.title || '', brand: r.brand || art.brand || '', barcode: r.barcode || art.barcode || null };
+    if (typeof art.food === 'boolean') a.food = art.food;
+    if (art.category) a.category = art.category;
+    if (r.packQty > 0 && r.packUnit && r.packUnit !== 'pack') { a.packQty = r.packQty; a.packUnit = r.packUnit; }
+    else if (art.packQty > 0 && art.packUnit) { a.packQty = art.packQty; a.packUnit = art.packUnit; }
+    return a;
+  }
+  /** Records a connector wrote on its own for an article the matcher, as it is now, is no longer sure is the product (an
+      earlier version took "Huile cheveux …" for the household's "Huile"): removed with the store's normal delete, which
+      syncs as a deletion — once per matcher version and per day, at the start of a pass. Never a record the household
+      entered or edited, nor one it picked (rec.picked, or the article a list item was picked from), nor one whose article
+      cannot be read again (no title, not among the cached articles). The household's limits are set aside
+      (TS.match.sure): only what the article is counts. An Open Prices record (found by barcode) goes with the record
+      whose barcode it was found by, unless the product keeps that barcode. The products concerned are checked again in
+      the pass. Returns the number of records removed. */
+  function recheck(op) {
+    var st = S(), mt = M();
+    if (!st || !mt || !mt.sure) return 0;
+    var mark = { v: String(mt.VERSION || 1), day: op.today }, last = cacheGet('feedRecheck', null);
+    if (last && last.v === mark.v && last.day === mark.day) return 0;
+    cacheSet('feedRecheck', mark);
+    var picks = {}, articles = {}, byProduct = {}, gone = [];
+    st.all('listItems').forEach(function (it) {
+      var pf = it.pickedFrom;
+      if (it.productId && pf && pf.feed && pf.sku !== null && pf.sku !== undefined && pf.sku !== '') picks[it.productId + '|' + pf.feed + '|' + pf.sku] = 1;
+    });
+    allItems(op.today, op.now).forEach(function (it) { if (it.feed) articles[it.feed + '|' + it.sku] = it; });
+    st.all('prices').forEach(function (r) { (byProduct[r.productId] = byProduct[r.productId] || []).push(r); });
+    Object.keys(byProduct).forEach(function (pid) {
+      var product = st.get('products', pid);
+      if (!product) return;
+      var kept = {}, wrong = {}, sure = {}, community = [];
+      if (product.barcode) kept[String(product.barcode)] = 1;
+      byProduct[pid].forEach(function (r) {
+        var key = r.feed + '|' + r.sku, art = articles[key];
+        var auto = !!r.feed && AUTO_SOURCES[r.source] === 1 && !r.editedAt && !r.picked && !picks[pid + '|' + key];
+        if (auto && r.source === 'community') { community.push(r); return; }
+        if (auto && (art || r.title)) {
+          if (!has(sure, key)) sure[key] = mt.sure(product, articleOf(r, art));
+          if (!sure[key]) { if (r.barcode) wrong[String(r.barcode)] = 1; gone.push(r); return; }
+        }
+        if (r.barcode) kept[String(r.barcode)] = 1;
+      });
+      community.forEach(function (r) { var c = String(r.barcode || ''); if (c && wrong[c] && !kept[c]) gone.push(r); });
+    });
+    if (!gone.length) return 0;
+    var states = U.clone(cacheGet('feedState', {})), cleared = false;
+    gone.forEach(function (r) {
+      st.remove('prices', r.id);
+      if (states[r.productId] && states[r.productId][r.feed]) { delete states[r.productId][r.feed]; cleared = true; }
+    });
+    if (cleared) cacheSet('feedState', states);
+    return gone.length;
+  }
+
   function runPass(reason, opts) {
     opts = opts || {};
     var op = newOp(reason || 'start', { now: opts.now, budget: opts.budget || PASS_MAX_REQUESTS, background: true, force: opts.force });
     lastPassAt = op.now;
+    // (fix A2) automatic matches of an earlier matcher checked again (once per matcher version and per day)
+    try { op.rechecked = recheck(op); } catch (e) { if (root.console && console.warn) console.warn('TuniSmart: re-check failed', e); }
     var bg = feedList().filter(function (f) { return f.background && !f.blocked && enabled(f.id) && !(f.retailer && sellerRemoved(f.retailer)); });
     var seq = Promise.resolve();
     // 1. catalogues and flyers (each feed decides how old its cache may be)
@@ -449,8 +583,12 @@
 
   /** Check one product with every connector now: reason 'added' | 'picked' | 'manual'; pick { feed, sku } = the
       article the household picked (written as a sure match). done(summary) with
-      { productId, shops, promos, best: { sellerId, price, unitLabel, statusLabel } | null, failed: [{ feed, result }],
-        blocked: [retailer ids] }. Returns the same summary as a promise. */
+      { productId, shops, promos, best: { sellerId, price, unitLabel, statusLabel } | null,
+        card: { sellerId, price, unitLabel, condition: 'the Aziza card' } | null (a card price not confirmed: never best),
+        failed: [{ feed, result }], blocked: [retailer ids whose prices are never read],
+        refused: [{ feed, retailer, name, why: 'blocked' | 'slow', until, next: '10:31' }] (a site that refused this check),
+        off?: true (no source reads prices — every switch off, or their shops removed: nothing was asked) }. Returns
+      the same summary as a promise. */
   function checkProduct(productId, opts, done) {
     if (typeof opts === 'function') { done = opts; opts = {}; }
     var p = enqueue(function () { return runCheck(productId, opts || {}); });
@@ -560,7 +698,9 @@
   }
   /** Branches published by a retailer ('aziza' | 'mg' | 'carrefour'): [{ id, retailer, name, address, lat, lng, hours,
       source, ref, format? }], from the local cache when fresh enough (Aziza 7 days, MG and Carrefour 30), else read once;
-      opts.force reads again when the list is over an hour old. Resolves [] when unavailable. */
+      opts.force reads again when the list is over an hour old. Resolves [] for a retailer without a list, or for a list read
+      but empty (F1: "no usable branch"); { error } when it could not be read and no copy is kept: 'off' (switched off in
+      Settings › Online prices — F2: nothing is asked then), 'blocked', 'native-only', 'offline', 'busy' or 'error'. */
   function branchesFrom(source, opts) {
     opts = opts || {};
     var f = feedList().filter(function (x) { return x.id === source || x.retailer === source; }).filter(function (x) { return x.branches; })[0];
@@ -569,6 +709,7 @@
     var cached = cacheGet(key, null);
     var now = nowMs(opts.now), age = cached ? now - (cached.fetchedAt || 0) : Infinity;
     if (cached && cached.list && age < (opts.force ? HOUR : (BRANCH_TTL[f.retailer] || 7 * DAY))) return Promise.resolve(U.clone(cached.list));
+    if (!enabled(f.id)) return Promise.resolve({ error: 'off' });
     return enqueue(function () {
       var op = newOp('branches', { budget: 3, now: now });
       return Promise.resolve(f.branches(makeCtx(f, op))).then(function (r) {
@@ -583,9 +724,10 @@
           flushCaches();
           return U.clone(list);
         }
-        return cached && cached.list ? U.clone(cached.list) : [];
-      }, function () { return cached && cached.list ? U.clone(cached.list) : []; });
-    }).then(function (v) { return v || []; });
+        if (cached && cached.list) return U.clone(cached.list);
+        return list ? [] : { error: (r && r.error) || 'error' };
+      }, function () { return cached && cached.list ? U.clone(cached.list) : { error: 'error' }; });
+    }).then(function (v) { return v || { error: 'error' }; });
   }
   /** When a branch list was read, and what its source says about its age: { fetchedAt, asOf } or null. */
   function branchInfo(source) { var c = cacheGet('feedBranches.' + source, null); return c ? { fetchedAt: c.fetchedAt || null, asOf: c.asOf || null } : null; }
@@ -593,11 +735,15 @@
   TS.pricefeed = {
     register: register, kick: kick, pass: pass, checkProduct: checkProduct, searchCatalogue: searchCatalogue,
     upcomingFor: upcomingFor, stateFor: stateFor, flyers: flyers, branchesFrom: branchesFrom, branchInfo: branchInfo,
-    enabled: enabled, setEnabled: setEnabled, ensureSellers: ensureSellers, recordId: recordId, statusFor: statusFor,
+    enabled: enabled, setEnabled: setEnabled, anyOn: anyOn, ensureSellers: ensureSellers, recordId: recordId, statusFor: statusFor,
     /** Registered connectors: [{ id, retailer, transport, background, blocked }]. */
     feeds: function () { return feedList().map(function (f) { return { id: f.id, retailer: f.retailer, transport: f.transport, background: !!f.background, blocked: !!f.blocked }; }); },
-    util: { clean: clean, round3: round3, dayOf: dayOf, validity: validity, variantOf: variantOf },
+    util: { clean: clean, round3: round3, dayOf: dayOf, validity: validity, variantOf: variantOf,
+      untilText: untilText, refusal: refusal, refusalNote: refusalNote, refusalExtra: refusalExtra, failureOf: failureOf },
     STALE_MS: STALE_MS, PASS_MAX_REQUESTS: PASS_MAX_REQUESTS,
+    /** (fix A2) The re-check of earlier automatic matches that starts each pass, alone (once per matcher version and
+        day): opts { now }. Resolves the number of records removed. */
+    recheck: function (opts) { return enqueue(function () { var n = recheck(newOp('recheck', opts || {})); flushCaches(); return n; }); },
     /** Tests: forget the working state (caches stay in the store). */
     _reset: function () { work = {}; dirty = {}; chain = Promise.resolve(); running = 0; lastPassAt = 0; upMemo = null; if (kickTimer) { clearTimeout(kickTimer); kickTimer = null; } }
   };
