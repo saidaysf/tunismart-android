@@ -3,6 +3,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Lets the WebView report going offline / back online to the page (sync, photo retries). Granted at install, no prompt. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- "Use my location" when choosing a shop branch: asked only after that tap, only while the app is open
+         (no background location). FINE must come with COARSE; the user may grant only the approximate position. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
     <!-- Needed on Android 11+ to find the camera app and file pickers (no camera permission is used:
          photos are taken by the phone's camera app). -->

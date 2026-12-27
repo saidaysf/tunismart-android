@@ -84,6 +84,7 @@
   }
   function openSheet(title, html, opts) {
     opts = opts || {};
+    if (TS.suggest && TS.suggest.close) TS.suggest.close();
     if (current && opts.push) {
       current.details = detailsState($('sheetBody'));
       current.scroll = $('sheetBody').scrollTop;
@@ -142,6 +143,7 @@
       if (cached) { img.src = cached; return; }
       TS.images.url(id).then(function (u) { if (u) img.src = u; else img.style.visibility = 'hidden'; });
     });
+    if (TS.map && TS.map.hydrate) TS.map.hydrate(rootEl || document);
   }
 
   // ---------- viewer with pinch / double-tap zoom and pan ----------
@@ -233,12 +235,31 @@
       try { if (Native && Native.openExternal) { Native.openExternal(url); return; } } catch (e) { /* fall back */ }
       root.open(url, '_blank', 'noopener');
     },
+    /** Shows a point in the phone's map app. true = the app handled it; false = an OpenStreetMap page was opened
+        instead (browser preview, older APK) or the coordinates are not valid (then nothing is opened). */
+    openMap: function (lat, lng, label) {
+      var la = mapCoord(lat), lo = mapCoord(lng);
+      if (!(la >= -90 && la <= 90 && lo >= -180 && lo <= 180)) return false;
+      try { if (Native && Native.openMap && Native.openMap(la, lo, String(label || '')) === true) return true; } catch (e) { /* fall back */ }
+      var a = la.toFixed(6), b = lo.toFixed(6);
+      NativeApi.openExternal('https://www.openstreetmap.org/?mlat=' + a + '&mlon=' + b + '#map=17/' + a + '/' + b);
+      return false;
+    },
+    /** Android's settings page for this app (location refused with "Don't ask again"). false = not in this APK:
+        then offer no such button. */
+    canOpenAppSettings: function () { return !!(Native && Native.openAppSettings); },
+    openAppSettings: function () {
+      try { if (Native && Native.openAppSettings) { Native.openAppSettings(); return true; } } catch (e) { /* not available */ }
+      return false;
+    },
     legacyData: function () {
       try { if (Native && Native.getLegacyData) { var s = Native.getLegacyData(); return s ? JSON.parse(s) : null; } } catch (e) { /* ignore */ }
       return null;
     },
     clearLegacyData: function () { try { if (Native && Native.clearLegacyData) Native.clearLegacyData(); } catch (e) { /* ignore */ } }
   };
+  /** A coordinate given as a number or a numeric text; anything else (null, '', an object) is NaN, never 0. */
+  function mapCoord(v) { return typeof v === 'number' || (typeof v === 'string' && /\S/.test(v)) ? Number(v) : NaN; }
   function legacyCopy(text) {
     var ta = document.createElement('textarea');
     ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';

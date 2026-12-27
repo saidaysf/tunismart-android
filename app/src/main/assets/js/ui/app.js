@@ -45,6 +45,7 @@
 
   // ---------- navigation & rendering ----------
   function go(t) {
+    if (TS.suggest && TS.suggest.close) TS.suggest.close();
     if (['lists', 'cart', 'home', 'savings'].indexOf(t) === -1) t = 'lists';
     tab = t;
     document.querySelectorAll('.view').forEach(function (v) { v.classList.toggle('active', v.id === 'view-' + t); });
@@ -73,6 +74,7 @@
 
   // ---------- Android integration ----------
   function handleBack() {
+    if (TS.suggest && TS.suggest.close && TS.suggest.close()) return true;
     if (UI.viewerOpen()) { UI.closeViewer(); return true; }
     if (UI.sheetOpen()) { UI.closeSheet(false); return true; }
     if (tab !== 'lists') { go('lists'); return true; }
@@ -91,6 +93,7 @@
       try { A.ensureStockSnapshot(); } catch (e) { /* storage not ready yet: start() takes it */ }
       if (SY.ready()) SY.start();
       scheduleRender();
+      if (TS.pricefeed && TS.pricefeed.kick) TS.pricefeed.kick('resume');
     }
   };
 
@@ -135,6 +138,7 @@
     });
     SY.onStatus(function () { if (tab === 'lists') V.renderShare(); if (UI.sheetKey() === 'share' || UI.sheetKey() === 'settings') UI.refreshSheet(false); });
     V.bindAddBar();
+    if (TS.suggest && TS.suggest.bind) TS.suggest.bind();
   }
 
   function start() {
@@ -152,6 +156,8 @@
       SY.start().catch(function () { /* status shows the problem */ });
       setTimeout(autoPhotos, 3000);
       root.addEventListener('online', function () { setTimeout(autoPhotos, 2000); });
+      setTimeout(function () { if (TS.pricefeed && TS.pricefeed.kick) TS.pricefeed.kick('start'); }, 3500);
+      root.addEventListener('online', function () { setTimeout(function () { if (TS.pricefeed && TS.pricefeed.kick) TS.pricefeed.kick('online'); }, 2500); });
     });
   }
 

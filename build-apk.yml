@@ -13,25 +13,42 @@ jobs:
     name: Build debug APK
     runs-on: ubuntu-latest
     steps:
+      # Node 24 versions of every action (the Node 20 ones are deprecated on GitHub's runners).
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
+          problem-matcher: true    # javac errors as annotations on the run page (off by default since v6.3.0)
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.9'
+          cache-provider: basic    # MIT-licensed cache; v6's default cache falls under Gradle's Terms of Use
+
+      - name: Restore the signing key (optional)
+        env:
+          TS_KEYSTORE_B64: ${{ secrets.TS_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$TS_KEYSTORE_B64" ]; then
+            printf '%s' "$TS_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/tunismart.p12"
+            echo "TS_KEYSTORE_FILE=$RUNNER_TEMP/tunismart.p12" >> "$GITHUB_ENV"
+            echo "Signing with the household's stable key: this APK installs over the previous one."
+          else
+            echo "::warning::No TS_KEYSTORE_B64 secret. This APK has a throw-away key and cannot be installed over a previous build (see README)."
+          fi
 
       - name: Build APK
-        run: gradle --no-daemon assembleDebug
+        env:
+          TS_KEYSTORE_PASSWORD: ${{ secrets.TS_KEYSTORE_PASSWORD }}
+        run: gradle --no-daemon assembleDebug --stacktrace --info
 
       - name: Upload APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: TuniSmart-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk

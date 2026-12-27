@@ -1,17 +1,22 @@
 package com.tunismart.shopper;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.view.ViewGroup;
+import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -39,18 +44,23 @@ import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * TuniSmart host activity: a full-screen WebView serving the bundled web app from a secure origin
  * (https://appassets.androidplatform.net), with camera/upload for product photos, edge-to-edge insets,
- * the system back button routed to the web app, and a one-time migration of the previous version's data.
+ * the system back button routed to the web app, a one-time migration of the previous version's data,
+ * native reading of a few allowlisted retailer sources (NativeFetcher), location on request and map links.
  */
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://appassets.androidplatform.net/assets/index.html";
+    private static final String APP_PAGES = "https://appassets.androidplatform.net/assets/";
     private static final String MIGRATE_URL = "file:///android_asset/migrate.html";
     private static final String ASSET_HOST = "appassets.androidplatform.net";
-    private static final int REQ_CAMERA = 41, REQ_PICK = 42;
+    private static final int REQ_CAMERA = 41, REQ_PICK = 42, REQ_LOCATION = 43;
     private static final String PREFS = "tunismart";
+    /** Identifies the app to retailers it reads natively; an honest name, never a browser imitation. */
+    private static final String FETCH_AGENT = "TuniSmart/2.0 (Android " + Build.VERSION.RELEASE + "; household shopping list)";
 
     private WebView webView;
     private FrameLayout root;
@@ -59,6 +69,13 @@ public class MainActivity extends Activity {
     private Uri cameraUri;
     private int insetTop, insetBottom;
     private boolean dark;
+    /** True while the main frame shows our own page: set on the UI thread, read on the bridge thread. */
+    private volatile boolean appPage;
+    private volatile NativeFetcher fetcher;
+    /** The page's location request waiting for the Android permission answer (UI thread only). */
+    private String geoOrigin;
+    private GeolocationPermissions.Callback geoCallback;
+    private boolean geoAsking;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -101,7 +118,13 @@ public class MainActivity extends Activity {
         s.setAllowContentAccess(true);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         s.setMediaPlaybackRequiresUserGesture(true);
+        // navigator.geolocation, used only after a tap on "Use my location" (the default, made explicit).
+        s.setGeolocationEnabled(true);
+        // Map tiles and Open Food Facts ask apps to identify themselves; nothing in the page reads the user agent.
+        String agent = s.getUserAgentString();
+        if (agent != null && !agent.contains("TuniSmart/")) s.setUserAgentString(agent + " TuniSmart/2.0");
 
+        fetcher = new NativeFetcher(this::deliverScript, FETCH_AGENT);
         assetLoader = new WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
             .build();
@@ -124,6 +147,13 @@ public class MainActivity extends Activity {
                 return keepOutside(Uri.parse(url));
             }
 
+            /** The bridge serves retailer reads only to our own page (never migrate.html or anything else). */
+            @Override
+            public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                appPage = url != null && url.startsWith(APP_PAGES);
+            }
+
             @Override
             public void onPageFinished(WebView view, String url) { sendInsets(); }
         });
@@ -131,6 +161,17 @@ public class MainActivity extends Activity {
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
                 return showChooser(callback, params);
+            }
+
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                askLocation(origin, callback);
+            }
+
+            @Override
+            public void onGeolocationPermissionsHidePrompt() {
+                geoOrigin = null;
+                geoCallback = null;
             }
         });
 
@@ -163,6 +204,69 @@ public class MainActivity extends Activity {
         String scheme = uri.getScheme();
         if (!"https".equals(scheme) && !"http".equals(scheme) && !"mailto".equals(scheme)) return;
         try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); } catch (ActivityNotFoundException ignored) { }
+    }
+
+    /** A NativeFetcher answer (built on its worker thread) runs in the page; WebView methods need the UI thread. */
+    private void deliverScript(final String script) {
+        runOnUiThread(() -> { if (webView != null && appPage) webView.evaluateJavascript(script, null); });
+    }
+
+    // ---------------------------------------------------------------- maps & location
+    /** A point in the phone's map app (geo: link with the label); an OpenStreetMap page when no map app answers. */
+    private void showOnMap(double lat, double lng, String label) {
+        // Locale.US: a French-locale phone would otherwise write 36,806500.
+        String la = String.format(Locale.US, "%.6f", lat), lo = String.format(Locale.US, "%.6f", lng), ll = la + "," + lo;
+        Uri geo = Uri.parse("geo:" + ll + "?q=" + ll + (label.isEmpty() ? "" : "(" + Uri.encode(label) + ")"));
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, geo));
+        } catch (RuntimeException e) {
+            // ActivityNotFoundException (no map app) or an app that refuses the link: the browser shows the point.
+            openExternal(Uri.parse("https://www.openstreetmap.org/?mlat=" + la + "&mlon=" + lo + "#map=18/" + la + "/" + lo));
+        }
+    }
+
+    /** The page asked for the position (after a tap on "Use my location"): answer from the Android permission. */
+    private void askLocation(String origin, GeolocationPermissions.Callback callback) {
+        if (callback == null) return;
+        Uri o = origin == null ? null : Uri.parse(origin);
+        if (o == null || !"https".equals(o.getScheme()) || !ASSET_HOST.equals(o.getHost())) {
+            callback.invoke(origin, false, false);
+            return;
+        }
+        // retain is always false: the WebView must not remember a grant the user may later revoke in Android settings.
+        if (hasLocationPermission()) {
+            callback.invoke(origin, true, false);
+            return;
+        }
+        if (geoCallback != null) geoCallback.invoke(geoOrigin, false, false);
+        geoOrigin = origin;
+        geoCallback = callback;
+        if (!geoAsking) {
+            geoAsking = true;
+            // FINE and COARSE together (Android 12+ lets the user grant only the approximate position).
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOCATION);
+        }
+    }
+
+    private boolean hasLocationPermission() {
+        return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQ_LOCATION) return;
+        geoAsking = false;
+        GeolocationPermissions.Callback callback = geoCallback;
+        String origin = geoOrigin;
+        geoCallback = null;
+        geoOrigin = null;
+        if (callback == null) return;
+        // Empty arrays mean the dialog was interrupted: denied.
+        boolean granted = false;
+        if (grantResults != null) for (int r : grantResults) if (r == PackageManager.PERMISSION_GRANTED) granted = true;
+        callback.invoke(origin, granted, false);
     }
 
     // ---------------------------------------------------------------- photos & files
@@ -245,6 +349,12 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        appPage = false;
+        NativeFetcher f = fetcher;
+        fetcher = null;
+        if (f != null) f.shutdown();
+        geoCallback = null;
+        geoOrigin = null;
         if (webView != null) { root.removeView(webView); webView.destroy(); webView = null; }
         super.onDestroy();
     }
@@ -330,6 +440,77 @@ public class MainActivity extends Activity {
             if (json != null && json.length() > 2) e.putString("legacy", json);
             e.apply();
             runOnUiThread(() -> { if (webView != null) webView.loadUrl(APP_URL); });
+        }
+
+        /**
+         * Reads an allowlisted retailer address (NativeFetcher.HOSTS). Answers at once: "queued" (the result comes
+         * later through TS.bridge._done) or a refusal code such as not_app_page, blocked_host or busy.
+         */
+        @JavascriptInterface
+        public String fetchText(String requestId, String url, String optionsJson) {
+            try {
+                if (!appPage) return "not_app_page";
+                NativeFetcher f = fetcher;
+                if (f == null) return "shut_down";
+                return f.submit(requestId, url, optionsJson);
+            } catch (Throwable t) {
+                return "error";
+            }
+        }
+
+        /** Drops a request; nothing is delivered for it afterwards. */
+        @JavascriptInterface
+        public void cancelFetch(String requestId) {
+            try {
+                NativeFetcher f = fetcher;
+                if (f != null) f.cancel(requestId);
+            } catch (Throwable ignored) {
+                // nothing to cancel
+            }
+        }
+
+        /** JSON: the hosts this APK reads natively, the named POSTs and the back-offs in progress. */
+        @JavascriptInterface
+        public String netPolicy() {
+            try {
+                NativeFetcher f = fetcher;
+                return f != null ? f.policyJson() : NativeFetcher.EMPTY_POLICY;
+            } catch (Throwable t) {
+                return NativeFetcher.EMPTY_POLICY;
+            }
+        }
+
+        /** Opens a point in the phone's map app. false = not valid coordinates (nothing opened). */
+        @JavascriptInterface
+        public boolean openMap(double lat, double lng, String label) {
+            try {
+                if (!(lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180)) return false;   // also false for NaN
+                // Uri.encode leaves ( and ) as they are, and they delimit the label in a geo: link.
+                String l = label == null ? "" : label.replaceAll("[()\\r\\n]", " ").trim();
+                int end = Math.min(l.length(), 60);
+                if (end > 0 && end < l.length() && Character.isHighSurrogate(l.charAt(end - 1))) end--;
+                final String clean = l.substring(0, end).trim();
+                runOnUiThread(() -> MainActivity.this.showOnMap(lat, lng, clean));
+                return true;
+            } catch (Throwable t) {
+                return false;
+            }
+        }
+
+        /** Android's settings page for this app, after "Don't ask again" for the location permission. */
+        @JavascriptInterface
+        public void openAppSettings() {
+            try {
+                runOnUiThread(() -> {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null)));
+                    } catch (RuntimeException ignored) {
+                        // no settings app answers
+                    }
+                });
+            } catch (Throwable ignored) {
+                // nothing more to do
+            }
         }
     }
 }

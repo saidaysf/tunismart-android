@@ -4,9 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#f3f4f5">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://images.openfoodfacts.org https://static.openfoodfacts.org https://*.supabase.co; connect-src 'self' https://search.openfoodfacts.org https://world.openfoodfacts.org https://images.openfoodfacts.org https://*.supabase.co wss://*.supabase.co; font-src 'self'; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://images.openfoodfacts.org https://static.openfoodfacts.org https://*.supabase.co https://tile.openstreetmap.org https://btoc.azizacdn.com https://int01.azizacdn.com https://mg.tn; connect-src 'self' https://search.openfoodfacts.org https://world.openfoodfacts.org https://images.openfoodfacts.org https://*.supabase.co wss://*.supabase.co https://btoc.azizacdn.com https://prices.openfoodfacts.org https://overpass-api.de https://nominatim.openstreetmap.org; font-src 'self'; object-src 'none'; base-uri 'none'">
 <title>TuniSmart</title>
 <link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/suggest.css">
+<link rel="stylesheet" href="css/sources.css">
+<link rel="stylesheet" href="css/branches.css">
+<link rel="stylesheet" href="css/deals.css">
 </head>
 <body>
 <div class="status-scrim" id="statusScrim" aria-hidden="true"></div>
@@ -25,6 +29,7 @@
           <button type="submit" class="add-plus" aria-label="Add to list"></button>
         </form>
       </header>
+      <div class="suggest-box" id="suggestBox" hidden></div>
       <div class="share" id="share">
         <div class="share-label"><span id="shareLabel">Shared with Hubby</span> <span class="sync-pill" id="syncPill" data-action="open-share"></span></div>
         <div class="share-people" id="sharePeople"></div>
@@ -75,26 +80,47 @@
 <input type="file" id="fileImport" accept="application/json,.json,text/plain" hidden>
 
 <script src="js/core/util.js"></script>
+<script src="js/core/bridge.js"></script>
 <script src="js/engine/units.js"></script>
 <script src="js/engine/catalog.js"></script>
 <script src="js/engine/parse.js"></script>
 <script src="js/engine/prices.js"></script>
 <script src="js/engine/preferences.js"></script>
 <script src="js/engine/inventory.js"></script>
+<script src="js/engine/trip.js"></script>
 <script src="js/engine/optimizer.js"></script>
 <script src="js/engine/bulk.js"></script>
 <script src="js/engine/meals.js"></script>
 <script src="js/engine/budget.js"></script>
 <script src="js/engine/engine.js"></script>
+<script src="js/engine/synonyms.js"></script>
+<script src="js/engine/search.js"></script>
+<script src="js/engine/match.js"></script>
+<script src="js/engine/promos.js"></script>
+<script src="js/engine/scenarios.js"></script>
 <script src="js/data/db.js"></script>
 <script src="js/data/store.js"></script>
 <script src="js/data/seed.js"></script>
+<script src="js/data/sources.js"></script>
 <script src="js/app/actions.js"></script>
+<script src="js/app/net.js"></script>
 <script src="js/app/images.js"></script>
+<script src="js/app/catsearch.js"></script>
+<script src="js/app/pricefeed.js"></script>
+<script src="js/app/feeds/aziza.js"></script>
+<script src="js/app/feeds/mg.js"></script>
+<script src="js/app/feeds/carrefour.js"></script>
+<script src="js/app/feeds/openprices.js"></script>
+<script src="js/app/branches.js"></script>
+<script src="js/app/geo.js"></script>
 <script src="js/sync/sync.js"></script>
 <script src="js/ui/core.js"></script>
 <script src="js/ui/views.js"></script>
 <script src="js/ui/sheets.js"></script>
+<script src="js/ui/suggest.js"></script>
+<script src="js/ui/map.js"></script>
+<script src="js/ui/branchsheet.js"></script>
+<script src="js/ui/planx.js"></script>
 <script src="js/ui/app.js"></script>
 </body>
 </html>
