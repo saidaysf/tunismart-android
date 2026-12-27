@@ -319,7 +319,12 @@
     // A saving worked out from a total that rests on estimated or older prices (this way's or the usual one's) carries "≈",
     // and the advice says how much of it rests on verified prices — none too (spec §3: an estimate never reads as verified).
     var ap = function (sc) { return sc.approx || out[0].approx ? '≈ ' : ''; };
-    var sure = function (sc) { return ap(sc) && sc.saving > 0 ? ' (' + (sc.verifiedItems ? dt(sc.verifiedSaving) + ' of it' : 'none of it') + ' on verified prices)' : ''; };
+    // (verified prices can save more than the whole way, when the other moved items cost more: then both parts are said)
+    var sure = function (sc) {
+      if (!(ap(sc) && sc.saving > 0)) return '';
+      if (sc.verifiedItems && sc.verifiedSaving > sc.saving + 0.005) return ' (verified prices save ' + dt(sc.verifiedSaving) + '; the others cost ' + dt(sc.verifiedSaving - sc.saving) + ' more)';
+      return ' (' + (sc.verifiedItems ? dt(sc.verifiedSaving) + ' of it' : 'none of it') + ' on verified prices)';
+    };
     var named = function (sc) { return sc.title + (sc.plan && sc.key !== 'usual' ? ' (the plan above)' : ''); };
     var idx = out.indexOf(best) + 1, reason;
     if (best.key === 'usual') {

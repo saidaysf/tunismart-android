@@ -526,7 +526,8 @@ test('F1: the branch picker tells "read, no usable branch" from "could not be re
 test('F3: a catalogue row gives its validity once, and its chips end with "…" when cut', () => {
   const row = (statusLabel, promoLabel, verdict) => SG._rowHtml({ kind: 'catalogue', name: 'Huile de tournesol', brand: 'SOLEO', sizeLabel: '1.8 L', unitPriceLabel: '5.500 DT/L',
     priceLabel: '9.900 DT', sellerName: 'Aziza', statusKind: 'official', statusLabel, promo: { verdict: verdict || 'verified', label: promoLabel } }, 0);
-  assert.match(row('Verified promotion · until 29 Dec', 'Promo −10% · until 29 Dec'), /<span class="chip green">Verified promotion · until 29 Dec<\/span><span class="chip green">Promo −10%<\/span><\/span>/);
+  // (V2) the date stays on the promotion chip (its last part); on the status chip it was cut off at 360 px ("… · unti…")
+  assert.match(row('Verified promotion · until 29 Dec', 'Promo −10% · until 29 Dec'), /<span class="chip green">Verified promotion<\/span><span class="chip green">Promo −10% · until 29 Dec<\/span><\/span>/);
   assert.match(row('Verified promotion · today only', 'Fri only · Promo −10% · until 26 Dec'), /<span class="chip green">Fri only · Promo −10% · until 26 Dec<\/span>/, 'another wording: kept');
   assert.match(row('Official price · with the Aziza card', 'Aziza card price · until 29 Dec', 'conditional'), /<span class="chip green">Official price · with the Aziza card<\/span><span class="chip warn">Aziza card price · until 29 Dec<\/span>/);
   const css = fs.readFileSync(path.join(JS, '..', 'css', 'suggest.css'), 'utf8');

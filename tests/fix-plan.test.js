@@ -306,7 +306,8 @@ test('A1: the deals card says what the plan above does at a shop whose deals alo
   assert.ok(plan.stops.some((st) => st.sellerId === 'aziza' && st.lines.length === 2), 'the plan buys both at Aziza');
   const boxes = (html) => html.split('<div class="deal-shop ').slice(1).map((x) => flat('<div ' + x.slice(0, x.indexOf('</div>'))).trim());
   const az = boxes(TS.planx.dealsHtml(plan, s)).filter((x) => /^Aziza:/.test(x))[0] || '';
-  assert.match(az, /not worth the trip \(\+3 km\)\. The plan above stops there anyway, for 2 items\.$/, az);
+  // (V2) the deals card is drawn above the Plan's summary and stops: "the plan below"
+  assert.match(az, /not worth the trip \(\+3 km\)\. The plan below stops there anyway, for 2 items\.$/, az);
   // the other way round: deals worth the trip at shops the plan cannot add (2 stops allowed, as in the test above)
   const three = ['aziza', 'mg', 'monoprix'], ids = ['x', 'y', 'z'];
   const many = mini([{ id: 'carrefour', name: 'Carrefour', type: 'supermarket', distanceKm: 1, convenient: true }].concat(three.map((id, i) => ({ id, name: ['Aziza', 'MG', 'Monoprix'][i], type: 'supermarket', distanceKm: 1 }))),
@@ -316,6 +317,6 @@ test('A1: the deals card says what the plan above does at a shop whose deals alo
   const mp = E.planList(many, 'L', {});
   assert.deepEqual(visited(mp), ['aziza', 'carrefour']);
   const bx = boxes(TS.planx.dealsHtml(mp, many)), boxOf = (n) => bx.filter((x) => x.indexOf(n + ':') === 0)[0] || '';
-  ['MG', 'Monoprix'].forEach((n) => assert.match(boxOf(n), /worth the trip[^.]*\. The plan above does not stop there: it buys that item at Carrefour\.$/, boxOf(n)));
-  assert.match(boxOf('Aziza'), /worth the trip/); assert.doesNotMatch(boxOf('Aziza'), /The plan above/, 'agreeing: nothing added');
+  ['MG', 'Monoprix'].forEach((n) => assert.match(boxOf(n), /worth the trip[^.]*\. The plan below does not stop there: it buys that item at Carrefour\.$/, boxOf(n)));
+  assert.match(boxOf('Aziza'), /worth the trip/); assert.doesNotMatch(boxOf('Aziza'), /The plan (above|below)/, 'agreeing: nothing added');
 });

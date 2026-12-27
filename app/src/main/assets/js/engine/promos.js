@@ -148,6 +148,13 @@
   function qtyText(q, base) { return UNITS.fmtBase(U.round(q, 3), base); }
 
   // ------------------------------------------------------------------ offer wording
+  /** "the shop’s −30%" when the normal price was worked out by a connector from a published percentage (refFrom 'pct'), else null. */
+  function claimWords(rec) {
+    var p = rec.promo || {};
+    if (p.refFrom !== 'pct') return null;
+    var r = U.num(p.refPrice, 0), pr = U.num(rec.price, 0), pc = r > 0 && pr > 0 ? Math.round((r - pr) / r * 100) : 0;
+    return pc > 0 ? 'the shop’s −' + pc + '%' : 'the shop’s percentage';
+  }
   function offerWords(rec) {
     var p = rec.promo || {}, price = U.num(rec.price, 0), ref = U.num(p.refPrice, 0);
     if (p.kind === 'multibuy' && U.num(p.multiQty) > 0 && U.num(p.multiPrice) > 0) return p.multiQty + ' for ' + dt(U.num(p.multiPrice));
@@ -281,8 +288,10 @@
     // (the usual price per unit of the pack, times the pack, per unit of the need)
     else if (ev.baselineUnit && pm) { refUnit = ev.baselineUnit * d.pack.qty / pm; refKind = 'history'; }
     // (the shelf price of a multi-buy, the price without the card, or an official regular price, D9)
-    else if (res.regularUnit && (p.kind === 'multibuy' || p.kind === 'bxgy' || p.kind === 'second' || p.kind === 'conditional' || (d.status && d.status.kind === 'official') || rec.source === 'official')) { refUnit = res.regularUnit; refKind = 'shelf'; }
-    else if (res.regularUnit && U.num(p.refPrice) > 0) { refUnit = res.regularUnit; refKind = 'claimed'; flags.push('claimed-reference'); }
+    // (a normal price a connector worked out from the price and a published percentage — refFrom 'pct', B2 — was never seen
+    // on a shelf: it is the shop's own claim, like the "was" price on a tag, so it is shown and never counted)
+    else if (res.regularUnit && p.refFrom !== 'pct' && (p.kind === 'multibuy' || p.kind === 'bxgy' || p.kind === 'second' || p.kind === 'conditional' || (d.status && d.status.kind === 'official') || rec.source === 'official')) { refUnit = res.regularUnit; refKind = 'shelf'; }
+    else if (res.regularUnit && U.num(p.refPrice) > 0) { refUnit = res.regularUnit; refKind = 'claimed'; res.claimFrom = claimWords(rec); flags.push('claimed-reference'); }
     res.refKind = refKind; res.altSellerId = refSeller; res.altUnit = refUnit;
     if (alt.all) res.altCurrent = alt.all.current;
     var shopWord = refSeller ? shopName(J.sellers, refSeller) : '';
@@ -310,11 +319,11 @@
     var one = pm !== null && Math.abs(pm - 1) < EPS, multi = p.kind === 'multibuy' || p.kind === 'bxgy' || p.kind === 'second';
     var lab = function (v) { return one ? dt(v) + (multi ? ' each' : '') : unitLabel(v, base); };
     res.text = headWords(rec) + ' · ' + lab(unitPaid) + ' instead of ' + (refKind === 'history' ? 'the usual ' + lab(refUnit) : lab(refUnit) +
-      (refKind === 'alternative' ? (refSeller === d.sellerId ? ' normally' : ' at ' + shopWord) : refKind === 'claimed' ? ' (the shop’s “was” price)' : ' normally')) +
+      (refKind === 'alternative' ? (refSeller === d.sellerId ? ' normally' : ' at ' + shopWord) : refKind === 'claimed' ? (res.claimFrom ? ' (worked out from ' + res.claimFrom + ')' : ' (the shop’s “was” price)') : ' normally')) +
       (res.needText ? ' · ' + res.needText : '');
     if (saving < MIN_SAVING - EPS) return out('weak', 'Saves only ' + dt2(Math.max(0, saving)) + (shopWord ? ' against ' + shopWord : '') + '.');
     // Only the tag's own "was" price to compare with: what it claims is shown, never counted.
-    if (refKind === 'claimed') return out('weak', 'No other price recorded for it — the saving is only what the tag claims, so it is not counted.');
+    if (refKind === 'claimed') return out('weak', 'No other price recorded for it — the saving is only what ' + (res.claimFrom || 'the tag') + ' claims, so it is not counted.');
     var current = !!(d.status && d.status.current);
     if (!current) flags.push('old-price');
     // The price it is compared with must be current too: a saving measured against an old or estimated price elsewhere
@@ -669,7 +678,7 @@
     if (d.saving > 0 && (d.counted || d.verdict === 'conditional' || d.verdict === 'upcoming')) {
       lines.push({ label: 'Real saving', ok: d.verdict !== 'conditional' && d.verdict !== 'upcoming', text: dt2(d.saving) + ' (' + Math.round(d.pct * 100) + '%) against ' +
         (d.refKind === 'alternative' ? shopName(sellers, d.altSellerId) + ' at ' + unitLabel(d.altUnit, d.base) : d.refKind === 'history' ? 'what you usually pay (' + unitLabel(d.altUnit, d.base) + ')'
-          : d.refKind === 'claimed' ? 'the normal price the shop states (' + unitLabel(d.altUnit, d.base) + ')' : 'the normal shelf price (' + unitLabel(d.altUnit, d.base) + ')') });
+          : d.refKind === 'claimed' ? (d.claimFrom ? 'the normal price worked out from ' + d.claimFrom + ' (' : 'the normal price the shop states (') + unitLabel(d.altUnit, d.base) + ')' : 'the normal shelf price (' + unitLabel(d.altUnit, d.base) + ')') });
     } else if (d.verdict !== 'unneeded') lines.push({ label: 'Real saving', ok: false, text: d.reason || 'None' });
     return lines;
   }

@@ -83,14 +83,15 @@
       '<p>' + (d.offer ? '<span class="muted">' + esc(d.offer) + '</span> — ' : '') + esc(why) + review + '</p>' +
       '<div class="chips">' + sourceChip(d, m) + validityChip(d) + '</div></div></div>';
   }
-  /** (A1) A shop's verdict weighs its deals alone; the plan above weighs the whole list. Where the two would read differently,
-      the plan's choice is said: it stops there anyway (for its other items too), or it buys those items elsewhere. */
+  /** (A1) A shop's verdict weighs its deals alone; the plan weighs the whole list. Where the two would read differently,
+      the plan's choice is said: it stops there anyway (for its other items too), or it buys those items elsewhere.
+      (This card is the first one on the Plan, drawn above the summary and the stops: "the plan below".) */
   function planNote(b, deals, plan, m) {
     if (!plan || !plan.stops) return '';
     var at = {}, n = 0;
     plan.stops.forEach(function (st) { (st.lines || []).forEach(function (l) { at[l.itemId] = st.sellerId; if (st.sellerId === b.sellerId) n++; }); });
     var worth = !!(b.verdict && b.verdict.worth);
-    if (n && !worth) return ' The plan above stops there anyway, for ' + plural(n, 'item') + '.';
+    if (n && !worth) return ' The plan below stops there anyway, for ' + plural(n, 'item') + '.';
     if (n || !worth) return '';
     var where = [], k = 0;
     deals.forEach(function (d) {
@@ -99,7 +100,7 @@
       k++;
       if (where.indexOf(x) === -1) where.push(x);
     });
-    return ' The plan above does not stop there' + (k ? ': it buys ' + (k === b.deals ? (k === 1 ? 'that item' : 'those items') : k + ' of them') + ' at ' +
+    return ' The plan below does not stop there' + (k ? ': it buys ' + (k === b.deals ? (k === 1 ? 'that item' : 'those items') : k + ' of them') + ' at ' +
       where.map(function (x) { return shop(m, x); }).join(' and ') : '') + '.';
   }
   function shopBox(b, m, note) {
@@ -159,7 +160,8 @@
       // A saving worked out from a total that rests on estimated or older prices (this way's or the usual shop's) is "≈" too,
       // and says how much of it rests on verified prices — none included.
       var ap = sc.approx || list[0].approx ? '≈ ' : '';
-      var sure = sc.verifiedItems ? ' (' + money(sc.verifiedSaving) + ' on verified prices)' : ap && sc.saving > 0 ? ' (none on verified prices)' : '';
+      var sure = sc.verifiedItems ? (sc.verifiedSaving > sc.saving + 0.005 ? ' (verified prices save ' + money(sc.verifiedSaving) + '; the others cost ' + money(sc.verifiedSaving - sc.saving) + ' more)' :
+        ' (' + money(sc.verifiedSaving) + ' on verified prices)') : ap && sc.saving > 0 ? ' (none on verified prices)' : '';
       var sub = (sc.plan ? 'the plan above' : '') + (sc.plan && sc.sub ? ' · ' : '') + (sc.sub || '');
       h += '<div class="scn' + (sc.best ? ' best' : '') + '"><div class="row between"><b>' + (i + 1) + ' · ' + esc(sc.title) + '</b>' + (sc.best ? '<span class="chip green">best</span>' : '') + '</div>' +
         (sub ? '<div class="small muted">' + esc(sub) + '</div>' : '') +

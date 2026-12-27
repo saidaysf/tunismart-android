@@ -75,13 +75,16 @@
     var cls = p.verdict === 'genuine' || p.verdict === 'verified' ? 'green' : (p.verdict === 'not-a-deal' || p.verdict === 'risky') ? 'red' : 'warn';
     return '<span class="chip ' + cls + '">' + esc(p.label) + '</span>';
   }
-  /** A promotion's label without the validity the status chip already gives: "Verified promotion · until 29 Dec" and
-      "Promo −10% · until 29 Dec" make "Promo −10%"; another wording ("Fri only · … · until 26 Dec") is kept. */
-  function promoLabelBeside(label, statusLabel) {
-    var l = String(label || ''), s = String(statusLabel || ''), i = l.lastIndexOf(' \u00b7 ');
-    if (i <= 0) return l;
+  /** The status chip's label without the validity the promotion chip beside it gives too (F3: said once): "Verified
+      promotion · until 29 Dec" next to "Promo −10% · until 29 Dec" reads "Verified promotion". The date stays on the
+      promotion chip, which puts its conditions first and its date last: at 360 px the status chip is then whole and the
+      date mostly shown ("… · until 29 …"); with the date on the status chip, it was cut off ("Verified promotion · unti…")
+      and the status too at 320 px. Another wording ("· today only" next to "… · until 26 Dec") is kept. */
+  function statusLabelBeside(statusLabel, promoLabel) {
+    var s = String(statusLabel || ''), l = String(promoLabel || ''), i = l.lastIndexOf(' \u00b7 ');
+    if (i <= 0) return s;
     var tail = l.slice(i);
-    return s.length > tail.length && s.slice(s.length - tail.length) === tail ? l.slice(0, i) : l;
+    return s.length > tail.length && s.slice(s.length - tail.length) === tail ? s.slice(0, s.length - tail.length) : s;
   }
   function remoteAllowed(url) {
     var m = /^https:\/\/([^\/?#:]+)/i.exec(String(url || ''));
@@ -97,8 +100,9 @@
   function rowHtml(r, i) {
     var sub = [r.brand, r.variant, r.sizeLabel, r.loose ? '' : r.unitPriceLabel].filter(function (x) { return x; }).join(' · ');
     var chips = '';
-    if (r.statusLabel) chips += '<span class="chip ' + chipClass(r.statusKind) + '">' + esc(r.statusLabel) + '</span>';
-    chips += promoChip(r.promo && r.promo.label && r.statusLabel ? Object.assign({}, r.promo, { label: promoLabelBeside(r.promo.label, r.statusLabel) }) : r.promo);
+    var promo = promoChip(r.promo);
+    if (r.statusLabel) chips += '<span class="chip ' + chipClass(r.statusKind) + '">' + esc(promo ? statusLabelBeside(r.statusLabel, r.promo.label) : r.statusLabel) + '</span>';
+    chips += promo;
     var right = '';
     if (r.priceLabel) right = '<b>' + esc(r.priceLabel) + '</b>' + (r.sellerName ? '<small>' + esc(r.sellerName) + '</small>' : '');
     else if (r.kind === 'off') right = '<small>Open Food Facts</small>';

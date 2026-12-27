@@ -307,12 +307,15 @@
       var cur = st.raw('prices', rec.id);
       if (cur && cur.deleted) return; // removed by the household: never put back
       if (cur) {
-        var last = Date.parse(cur.checkedAt || '') || 0;
+        var last = Date.parse(cur.checkedAt || '') || 0, f = null;
         if (op.now - last >= REFRESH_MIN_MS && (Date.parse(rec.checkedAt) || 0) > last) { // never back in time
-          var f = { checkedAt: rec.checkedAt };
+          f = { checkedAt: rec.checkedAt };
           if (rec.source !== 'community') f.date = rec.date;
-          touched.push(st.patch('prices', rec.id, f, { keepStamp: true }));
-        } else touched.push(cur);
+        }
+        // (V1) the article the household picked, stored before as an automatic match (same record): marked as picked too,
+        // so that recheck() never removes it once the list item is gone
+        if (rec.picked && !cur.picked) { f = f || {}; f.picked = true; }
+        touched.push(f ? st.patch('prices', rec.id, f, { keepStamp: true }) : cur);
         return;
       }
       fresh.push(rec);

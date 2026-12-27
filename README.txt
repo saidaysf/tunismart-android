@@ -56,32 +56,45 @@ Lists (the main screen)
   "Shops & catalogues" — articles from the shops' catalogues read online (name, brand, size, unit
   price, price, shop and the price's status) and Open Food Facts products (names, sizes and photos,
   never prices). Tap one to add exactly that article, with its brand and size; its prices are then
-  checked at once and a message says what was found ("See" opens the item). The last row adds the
-  text as typed; Enter still adds every line.
+  checked at once and a message says what was found ("See" opens the item) — with every source
+  switched off in Settings → Online prices nothing is checked and it only says "Added …". The last
+  row adds the text as typed; Enter still adds every line.
 - (+)/(−) change the quantity. Tap an item for its photo, prices, preferences and stock.
 - The item's "Prices and sources": one row per shop with the price, the price per kg/L, its status
   and date (official price, website price, community price, your own, not active yet, old price) and
-  a link to the shop's page when it was read online. A shop with no price online says why, and no
+  a link to the shop's page when it was read online. A price only with a shop's card says so
+  ("Official price · with the Aziza card") and is neither a promotion nor the best price until you
+  tick "We qualify" on it; a normal price the app works out from a published percentage reads
+  "≈ normal price". A shop with no price online says why, and no
   price is made up for it. "Check prices now" asks every source again, "Add a price you saw" records
   a shelf price, "Watch promotions" shows this product's promotions on the Plan even when it is not
   on the list.
 - ‹ switches lists, the clock shows past trips, the sliders open list options and settings,
   + next to "Share with Hubby" opens sharing.
 Plan (cart icon)
-- "Deals for your list" comes first: current promotions on what you need, ranked by the money they
-  save, each checked against your own prices. Fake "was" prices, multi-buys beyond your need and
-  promotions that have not started are listed with the reason but not counted. For each shop it says
-  whether the trip pays: "5.100 DT saved − 0.501 DT fuel = 4.599 DT net: worth the trip", or "Saves
-  1.600 DT but the extra fuel costs 10.668 DT: not worth the trip". "Choose the branch" picks the
-  branch the trip is measured to.
+- "Deals for your list" comes first: current promotions on what you need, each checked against your
+  own prices, ranked by money saved, weighed by the discount, essentials, your list, other deals at
+  the same shop, expiry and how sure the saving is (so a smaller saving can come first). Fake "was"
+  prices, multi-buys beyond your need, card prices you have not confirmed and promotions that have
+  not started are listed with the reason but not counted. For each shop it says whether the trip
+  pays: "5.100 DT saved − 0.501 DT fuel = 4.599 DT net: worth the trip", or "Saves 1.600 DT but the
+  extra fuel costs 10.668 DT: not worth the trip"; where the plan below, which weighs the whole list,
+  decides otherwise, it says so ("The plan below stops there anyway, for 2 items", "The plan below
+  does not stop there: it buys that item at Carrefour"). "Choose the branch" picks the branch the
+  trip is measured to.
 - The cheapest realistic way to buy the list: which shop for which item, travel cost, and the saving
   compared with buying everything at your usual shop (Carrefour). An extra shop is only added when it
   saves at least the amount set in Trip settings (0.50, 1 or 3 DT; new households start at 1 DT)
   after travel.
 - "Ways to buy this list" (in the summary) compares whole baskets with the same items: everything at
-  the usual shop, the usual shop plus the best other one, the usual shop plus the shops with useful
-  deals, everything at one other shop. Each shows its total, saving, extra km, fuel and net; one is
-  marked best, with the reason. Totals that include estimates are marked ≈.
+  the usual shop, the plan's own shops (marked "the plan above"; when another way has the same shops,
+  that way is marked instead), the usual shop plus the best other one, the usual shop plus the shops
+  with useful deals, everything at one other shop. Each shows its "Goods" (the items only — the
+  "Estimated total" above adds the travel), its saving and how much of it is on verified prices, and
+  the extra km, minutes, fuel and net compared with your usual trip. One is marked best, with the
+  reason, by the plan's own rule (each extra stop must save the amount set in Trip settings); a way
+  that needs more stops than Trip settings allow, or has items not priced at its shops, is shown but
+  never advised. Totals and savings that include estimates are marked ≈.
 - Tick items while shopping, then "Finish trip": correct the amounts from the receipt. This records
   spending, Pluxee/card/cash, receipt prices, stock at home and savings.
 - Trip settings (Plan → route icon): On foot, By car, Taxi or Louage / bus. By car, the fuel cost per
@@ -99,9 +112,12 @@ Shops, branches and the map
   from the copy of OpenStreetMap saved in the app, and from your own pins. "Find shops near home"
   looks online for newer shops (see Privacy).
 Settings → Online prices
-- One switch per source, on this phone: Aziza, MG and Open Prices can each be turned off. The card
-  says what each shop gives (prices, flyers or nothing) and why; "How TuniSmart decides" names the
-  shops whose prices are read online.
+- One switch per website the app reads, on this phone: Aziza, MG, Carrefour and Open Prices can each
+  be turned off. A switch governs every request to that website — prices, flyer list, store list:
+  with a shop switched off its branch list uses the copy read earlier or the OpenStreetMap copy saved
+  in the app, and with every source switched off no price check runs. The card says what each shop
+  gives (prices, flyers or nothing) and why, and what this phone reads there ("Read on this phone:
+  …"); "How TuniSmart decides" names the shops whose prices are read online.
 Home — stock by place (pantry, fridge, freezer, cleaning, household, personal care, cats), items to use
 soon, things running low, a weekly meal plan built from what you have and what is in season, cat costs.
 Savings — money left this month, weekly/daily averages, projection, Pluxee, spending by category, month
@@ -116,7 +132,15 @@ Prices — honest by design
     Aziza            official retailer data: the weekly catalogue (about 400 products, the same in
                      every store) read from Aziza's own website, with its dates. "Official price" or
                      "Verified promotion" only while those dates are valid; next week's prices read
-                     "Not active yet" and count for nothing; afterwards "Old price".
+                     "Not active yet" and count for nothing; afterwards "Old price". A price only with
+                     the Aziza card reads "Official price · with the Aziza card" and counts only once
+                     you tick "We qualify" on it. Aziza publishes a price and its percentage, never the
+                     normal price itself: the normal price the app works out from them is marked "≈",
+                     and the one behind a card price you have not confirmed is an estimate ("≈ Normal
+                     price · worked out from the −18.5% Aziza card price"). Like a "was" price on a
+                     tag, it is the shop's own claim: a deal compared only with it is shown ("worked
+                     out from the shop's −30%") but its saving is not counted; with a price of your
+                     own or another shop's to compare with, the deal is judged against that.
     MG               indicative website prices (MG says "for information only"), read in the Android
                      app only: "Website price · indicative", never verified; old after 60 days
                      (21 for fresh food). Promotions are only in MG's catalogue pictures.
@@ -132,6 +156,10 @@ Prices — honest by design
                      terms forbid it, Ben Yaghlane's three online shops differ from store to store.
                      The app says so and uses only the prices you add.
     Local shops      souk, butcher, greengrocer, attar…: only the prices you enter by hand.
+- A website that refuses automated checks (a challenge or firewall page) is not asked again for 30
+  minutes, and one that asks the app to slow down (too many requests) for as long as it asks; that
+  lookup stops there. The messages and the item's sheet say so, with the time of the next try ("MG
+  refused automated checks (next try after 10:31)", "MG asked us to slow down until 10:31").
 - Promotions are checked against your own price history: inflated "was" prices, multi-buys that force
   extra purchases, bigger packs that cost more per kg, and conditional offers are called out.
 - Preferences per product (preferred / accepted / excluded brands, quality, shops, ingredients, pack
@@ -207,8 +235,9 @@ exactly what it receives:
                                tap "Find shops near home"; otherwise the shops come from the copy of
                                OpenStreetMap saved in the app and nothing is sent
 Nothing else is sent to them: not your list as such, your prices, your spending or who you are.
-Reading prices from Aziza, MG and Open Prices can each be turned off in Settings → Online prices (a
-shop's store list is still read when you open its branch list).
+Aziza, MG, Carrefour and Open Prices can each be turned off in Settings → Online prices: nothing is
+then asked of that website (prices, flyer list, store list); its branch list then uses the copy read
+earlier or the OpenStreetMap copy saved in the app.
 Location: the phone's location is read only when you tap "Use my location" (Android may ask whether
 to allow approximate or precise location). The home is saved on the phone, rounded to about 10 m; it
 leaves the phone only as stated above (rounded to about 1 km, on that tap), in backups you save, and
