@@ -1,0 +1,6 @@
+[
+ {"id":1,"code":"901","region":"TUNIS 1","type":"MG CITY","title":"MG CITY EXEMPLE NORD","address":"RUE DE L EXEMPLE 1000","location":"36°48'10.00\"N  10°10'20.00\"E","createdAt":null,"updatedAt":null},
+ {"id":2,"code":"902","region":"SAHEL ET CENTRE","type":"MG PROXI","title":"MG PROXI EXEMPLE CENTRE","address":"AVENUE EXEMPLE 4000","location":"35°49'30.5\"N  9° 4'48.72\"E ","createdAt":null,"updatedAt":null},
+ {"id":3,"code":"903","region":"SUD","type":"MG MAXI","title":"MG MAXI EXEMPLE SUD","address":"ROUTE EXEMPLE 3000","location":"34°25'1.14\"  N 10°1'2.0\"E","createdAt":null,"updatedAt":null},
+ {"id":4,"code":"904","region":"NORD","type":"MG CITY","title":"MG SANS POSITION","address":"RUE B","location":"","createdAt":null,"updatedAt":null}
+]

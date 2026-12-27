@@ -54,6 +54,295 @@
       '<div class="btns" style="margin-top:6px"><button class="btn soft small" data-action="photo-confirm" data-id="' + esc(img.id) + '">' + icon('check') + 'It’s my product</button>' +
       '<button class="btn quiet small" data-action="photo-remove" data-id="' + esc(img.productId) + '">Not it</button></div>';
   }
+  // ------------------------------------------------------------------ prices and sources (online price checks)
+  /** A call into a part of the app built separately (price feed, sources, promotions): absent → fallback; an error there never
+      breaks the sheet (a warning in the console, not an error). */
+  function guard(fn, fallback) {
+    try { var v = fn(); return v === undefined || v === null ? fallback : v; } catch (e) { if (root.console && console.warn) console.warn('TuniSmart:', e); return fallback; }
+  }
+  function sourcesList() {
+    var v = TS.sources && TS.sources.list ? guard(function () { return TS.sources.list(); }, []) : [];
+    return Array.isArray(v) ? v : [];
+  }
+  /** The retailers and, when the sources table keeps it apart (TS.sources.community), the community source (Open Prices):
+      what Settings › Online prices and the texts about where prices come from name. */
+  function allSources() {
+    var list = sourcesList().slice();
+    var c = TS.sources && TS.sources.community ? guard(function () { return TS.sources.community(); }, null) : null;
+    if (c && typeof c === 'object' && c.id && !list.some(function (s) { return s && (s.id === c.id || (c.feed && s.feed === c.feed)); })) list.push(c);
+    return list;
+  }
+  /** Is a source read online on this phone? Without the sources table this sheet cannot tell: as far as it knows, yes. */
+  function anyFeedOn() {
+    var list = allSources();
+    return !list.length || list.some(function (s) { return s && s.feed && s.prices && s.prices !== 'none' && feedOn(s.feed); });
+  }
+  function feedOn(feed) {
+    var PF = TS.pricefeed;
+    return !!(PF && feed && (PF.enabled ? guard(function () { return PF.enabled(feed) !== false; }, false) : true));
+  }
+  function safeUrl(u) { return /^https?:\/\/[^\s"'<>]+$/i.test(String(u || '')) ? String(u) : ''; }
+  /** "Open ↗": the shop's own page in the browser (UI.native.openExternal through ext-link), only for an http(s) address. */
+  function openLink(url, label) {
+    var u = safeUrl(url);
+    return u ? '<button type="button" class="linkbtn src-open" data-action="ext-link" data-url="' + esc(u) + '">' + esc(label || 'Open') + ' ↗</button>' : '';
+  }
+  var SOURCE_TEXT = { verified: 'seen on the shelf / label', receipt: 'on a receipt', user: 'from memory', estimate: 'estimate, not confirmed' };
+  var FEED_WHERE = { aziza: 'aziza.tn', mg: 'mg.tn', carrefour: 'carrefour.tn', openprices: 'Open Prices' };
+  /** Where a price comes from, in words: for a price read online its title as published and validity; otherwise how the
+      household got it; for a local shop its location note. (The status chip already says the kind, source and age.) */
+  function sourceBits(rec, seller, now) {
+    var P = TS.prices, bits = [];
+    if (P.isFeedSource(rec.source)) {
+      if (rec.title) bits.push('“' + rec.title + '”');
+      if (rec.validFrom && rec.validTo) bits.push(P.dayText(rec.validFrom, now) + ' – ' + P.dayText(rec.validTo, now));
+      else if (rec.validTo) bits.push('valid until ' + P.dayText(rec.validTo, now));
+      if (rec.source === 'community') bits.push('shared by Open Prices contributors');
+    } else bits.push(SOURCE_TEXT[rec.source] || 'entered');
+    if (seller && P.isLocalSeller(seller) && seller.locationNote) bits.push(seller.locationNote);
+    return bits;
+  }
+  /** The price form's name for the source of a price read online (kept only while the price stays as published). */
+  function feedSourceLabel(rec) {
+    var shop = S.get('sellers', rec.retailer || rec.sellerId), where = TS.prices.sourceName(rec);
+    if (rec.source === 'community') return 'Community price (' + (where || 'Open Prices') + ')';
+    return (rec.source === 'online' || rec.indicative ? 'Website price, indicative' : 'Official price') + ' — as published' + (shop ? ' by ' + shop.name : '') + (where ? ' (' + where + ')' : '');
+  }
+  /** Did the form change what a price read online says (price, pack, brand, date, promotion)? */
+  function changedFromPublished(cur, f) {
+    function n(v) { var x = U.num(v, null); return x === null ? null : U.round(x, 3); }
+    function t(v) { return String(v === null || v === undefined ? '' : v).trim(); }
+    var cp = cur.promo && cur.promo.kind ? cur.promo : null, fp = f.promo && f.promo.kind ? f.promo : null;
+    var keys = ['refPrice', 'multiQty', 'multiPrice', 'buy', 'get', 'pct'];
+    if (n(cur.price) !== n(f.price) || n(cur.packQty || 1) !== n(f.packQty || 1) || t(UNITS.canon(cur.packUnit || 'unit')) !== t(UNITS.canon(f.packUnit || 'unit')) || !!cur.loose !== !!f.loose ||
+      t(cur.brand) !== t(f.brand) || t(cur.variant) !== t(f.variant) || (cur.date && t(cur.date) !== t(f.date)) || n(cur.packUses) !== n(f.packUses)) return true;
+    if (!cp !== !fp) return true;
+    if (!cp) return false;
+    return cp.kind !== fp.kind || keys.some(function (k) { return n(cp[k]) !== n(fp[k]); }) || t(cp.expires).slice(0, 10) !== t(fp.expires).slice(0, 10) || t(cp.validFrom).slice(0, 10) !== t(fp.validFrom).slice(0, 10) || t(cp.condition) !== t(fp.condition);
+  }
+  /** One row per shop: its best price for this product (acceptable before excluded, current before old, then the lowest price
+      per comparable unit); n = how many prices the shop has (all of them are under Where to buy). */
+  function shopRows(ins) {
+    var P = TS.prices, all = ins.accepted.map(function (r) { return { r: r, ok: true }; }).concat(ins.rejected.map(function (r) { return { r: r, ok: false }; }));
+    var base = P.comparableBase(all.map(function (x) { return x.r.offer; }));
+    function rank(a, b) { return (b.ok - a.ok) || (b.current - a.current) || (a.v - b.v); }
+    var groups = {}, order = [];
+    all.forEach(function (x) {
+      var o = x.r.offer, v = P.comparablePrice(o, base);
+      x.current = !!(o.status && o.status.current); x.v = v > 0 ? v : Infinity;
+      if (!groups[o.sellerId]) { groups[o.sellerId] = []; order.push(o.sellerId); }
+      groups[o.sellerId].push(x);
+    });
+    return order.map(function (sid) { var g = groups[sid].sort(rank); g[0].n = g.length; return g[0]; }).sort(rank);
+  }
+  function sourceRow(x, base, now) {
+    var r = x.r, o = r.offer, seller = r.seller;
+    var what = [o.brand, o.variant, o.loose ? 'sold loose' : UNITS.fmtBase(o.pack.qty, o.pack.base)].filter(Boolean).join(' · ');
+    var up = o.uses && base === o.uses.base ? [U.dt(o.perUse) + '/' + o.uses.base] : UNITS.unitPriceLabels(o.unitPrice, o.pack.base);
+    var bits = sourceBits(o.rec || {}, seller, now);
+    var normal = o.promo ? (U.num(o.regularPackPrice, 0) || U.num(o.regularPrice, 0)) : 0;
+    if (normal > o.effPackPrice + 0.0005) bits.push('normal price ' + money(normal));
+    if (o.promoState === 'not-today') bits.push('its promotion is not valid today — regular price');
+    if (x.n > 1) bits.push((x.n - 1) + ' other price' + (x.n > 2 ? 's' : '') + ' here under Where to buy');
+    return '<div class="offer src-row' + (x.ok ? '' : ' rejected') + '"><div class="pinfo"><div class="pname">' + esc(seller ? seller.name : 'Unknown shop') +
+      (what ? ' <span class="small muted">' + esc(what) + '</span>' : '') + '</div><div class="chips" style="margin-top:3px">' + V.statusChip(o.status, seller) + '</div>' +
+      '<div class="pmeta src-meta">' + esc(bits.join(' · ')) + (safeUrl(o.url) ? ' ' + openLink(o.url) : '') + '</div></div>' +
+      '<div class="price">' + money(o.effPackPrice) + '<small>' + (o.pack.base === 'pack' ? 'per pack' : up.map(esc).join('<br>')) + '</small></div></div>';
+  }
+  /** A local catalogue item of the price feed (design §2.7) seen as a price record, to give it a status. */
+  function cacheRecord(it, pid) {
+    var P = TS.prices;
+    return { id: 'cache:' + it.feed + ':' + it.sku, productId: pid, sellerId: it.retailer, brand: it.brand || '', variant: '', price: U.num(it.price, 0),
+      packQty: U.num(it.packQty, 1) || 1, packUnit: it.packUnit || 'unit', loose: false, feed: it.feed || null,
+      // the item's own source when it is one the online checks write (a community price stays one), else by its terms
+      source: P.isFeedSource(it.source) ? it.source : it.indicative ? 'online' : 'official',
+      retailer: it.retailer || null, title: it.title || '', url: it.url || '', checkedAt: it.fetchedAt || null, date: P.dayOf(it.fetchedAt) || U.isoDate(new Date()),
+      promo: it.promo && it.promo.kind ? it.promo : null, validFrom: it.validFrom || null, validTo: it.validTo || null, regularPrice: U.num(it.regularPrice, null), indicative: !!it.indicative };
+  }
+  /** Prices and promotions that have not started: recorded by hand (promotion start date) or announced in a catalogue the
+      price feed keeps on this phone (design D4: never written as prices before they start). */
+  function upcomingRows(ins, p, now) {
+    var P = TS.prices, rows = [], seen = {};
+    ins.records.forEach(function (x) { if (x.status && x.status.kind === 'upcoming') { rows.push(x); if (x.rec.feed && x.rec.sku) seen[x.rec.feed + '|' + x.rec.sku] = true; } });
+    var PF = TS.pricefeed;
+    if (PF && PF.upcomingFor) guard(function () { return PF.upcomingFor([p.id]); }, []).forEach(function (it) {
+      if (!it || !(U.num(it.price, 0) > 0) || seen[it.feed + '|' + it.sku]) return;
+      var rec = cacheRecord(it, p.id), st = P.status(rec, now, p.category);
+      if (st.kind === 'upcoming') rows.push({ rec: rec, status: st, seller: S.get('sellers', it.retailer) });
+    });
+    return rows;
+  }
+  function upcomingRow(x, now) {
+    var P = TS.prices, rec = x.rec, pack = P.packOf(rec), eff = P.effectivePackPrice(rec);
+    var what = [rec.brand, rec.variant, rec.loose ? 'sold loose' : UNITS.fmtBase(pack.qty, pack.base)].filter(Boolean).join(' · ');
+    var bits = sourceBits(rec, x.seller, now), reg = rec.promo && rec.promo.kind ? U.num(P.regularPackPrice(rec), 0) : 0;
+    if (reg > eff + 0.0005) bits.push('normal price ' + money(reg));
+    if (rec.promo && rec.promo.expires) bits.push('until ' + P.dayText(rec.promo.expires, now));
+    return '<div class="offer src-row src-upcoming"><div class="pinfo"><div class="pname">' + esc(x.seller ? x.seller.name : 'Unknown shop') + (what ? ' <span class="small muted">' + esc(what) + '</span>' : '') + '</div>' +
+      '<div class="chips" style="margin-top:3px">' + V.statusChip(x.status, x.seller) + '</div><div class="pmeta src-meta">' + esc(bits.join(' · ')) + (safeUrl(rec.url) ? ' ' + openLink(rec.url) : '') + '</div></div>' +
+      '<div class="price">' + money(eff) + '<small>' + (pack.base === 'pack' ? 'per pack' : UNITS.unitPriceLabels(eff / pack.qty, pack.base).map(esc).join('<br>')) + '</small></div></div>';
+  }
+  /** "Best per L": the lowest price per comparable unit among the acceptable current prices (two or more, sizes known). */
+  function bestVerdict(ins, usualId) {
+    // a card price kept only because no regular price is known (conditionAssumed) is not a price the household surely pays
+    var P = TS.prices, cur = ins.accepted.filter(function (r) { return r.offer.status && r.offer.status.current && !r.offer.conditionAssumed; });
+    var base = P.comparableBase(cur.map(function (r) { return r.offer; }));
+    if (cur.length < 2 || !base || base === 'pack') return '';
+    var priced = cur.map(function (r) { return { r: r, v: P.comparablePrice(r.offer, base) }; }).filter(function (x) { return x.v > 0; }).sort(function (a, b) { return a.v - b.v; });
+    if (priced.length < 2) return '';
+    var best = priced[0], o = best.r.offer, shop = best.r.seller ? best.r.seller.name : 'Unknown shop';
+    var what = [o.brand, o.variant, o.loose ? '' : UNITS.fmtBase(o.pack.qty, o.pack.base)].filter(Boolean).join(' ');
+    var txt = UNITS.unitPriceLabels(best.v, base)[0] + (o.promo ? ' with the promotion' + (U.num(o.regularPackPrice, 0) > o.effPackPrice + 0.0005 ? ' (normal price ' + money(o.regularPackPrice) + ')' : '') : '');
+    var usual = priced.filter(function (x) { return x.r.offer.sellerId === usualId; })[0];
+    if (o.sellerId === usualId) txt += ', at your usual shop';
+    else if (usual && usual.v > best.v + 0.0005) txt += ' — ' + UNITS.unitPriceLabels(usual.v - best.v, base)[0] + ' less than at ' + (usual.r.seller ? usual.r.seller.name : 'your usual shop') + ', your usual shop';
+    return '<div class="src-best"><b>Best per ' + esc(unitLabel(base)) + ': ' + esc(shop + (what ? ' · ' + what : '')) + '</b>' + esc(txt) + '.</div>';
+  }
+  /** What the price feed knows about one shop for this product, or '' when its price row says it all. */
+  function feedStateText(s, st, hasPrice, now) {
+    var when = st && st.at ? ' · ' + TS.prices.checkedText(st.at, now) : '';
+    // an attempt that read nothing was tried, not checked ("not checked: the phone was offline · tried 1 h ago")
+    var tried = when.replace(' · checked ', ' · tried ');
+    if (!s.feed || !s.prices || s.prices === 'none') return hasPrice ? '' : 'no price online — add one you saw';
+    if (!feedOn(s.feed)) return hasPrice ? '' : 'reading its prices online is off on this phone (Settings › Online prices)';
+    if (!st || !st.result) return hasPrice ? '' : 'not checked yet';
+    switch (st.result) {
+      case 'ok': return '';
+      case 'not-found': return (s.feed === 'aziza' ? 'not in this week’s catalogue' : 'not found on ' + (FEED_WHERE[s.feed] || 'its website')) + when;
+      case 'ambiguous': return 'several products match, none for sure' + when;
+      // (integration, track A2a) a shop whose terms forbid reading its website (Carrefour: TS.feeds.carrefour.BLOCKED_NOTE)
+      // is not read at all, which is not the same as a website that refused a check
+      case 'blocked': return TS.feeds && TS.feeds[s.feed] && TS.feeds[s.feed].BLOCKED_NOTE ? 'no price online — its terms forbid systematic extraction from its website'
+        : 'no price online — its website refuses automated reading';
+      case 'offline': return 'not checked: the phone was offline' + tried;
+      case 'native-only': return 'read only in the Android app';
+      // switched off when it was last tried, on again now: not read since
+      case 'off': return hasPrice ? '' : 'not checked since it was switched on';
+      case 'busy': return 'not checked: too many checks at once' + tried + ' — try again in a moment';
+      default: return 'could not be checked' + tried + ' — try again later';
+    }
+  }
+  /** Per-retailer lines ("Monoprix: no price online — add one you saw", "MG: not found on mg.tn · checked 2 h ago"). */
+  function feedLines(pid, ins, now) {
+    var PF = TS.pricefeed, list = sourcesList();
+    if (!list.length) return [];
+    var states = PF && PF.stateFor ? guard(function () { return PF.stateFor(pid); }, {}) : {}, priced = {}, lines = [];
+    ins.accepted.concat(ins.rejected).forEach(function (r) { priced[r.offer.sellerId] = true; });
+    list.forEach(function (s) {
+      if (!s || !s.id) return;
+      var seller = S.get('sellers', s.id), st = s.feed ? states[s.feed] : null;
+      // a chain this household does not have (or removed: its prices are not read), or one hidden from plans and never checked
+      if (!seller || (seller.disabled && !st)) return;
+      var t = feedStateText(s, st, !!priced[s.id], now);
+      if (t) lines.push((s.name || (seller && seller.name) || s.id) + ': ' + t);
+    });
+    return lines;
+  }
+  var VERDICT_TEXT = { genuine: 'a real saving', weak: 'a small saving', fake: 'not a real discount', unneeded: 'more than you need', conditional: 'only if you qualify', upcoming: 'not active yet' };
+  /** One line of the Promotion check as text: a string, or track C's { label, text, ok } ("Card: No card needed"). */
+  function checkLineText(l) {
+    if (l === null || l === undefined) return '';
+    if (typeof l !== 'object') return String(l);
+    var t = l.text === null || l.text === undefined ? '' : String(l.text);
+    return t ? (l.label ? String(l.label) + ': ' : '') + t : '';
+  }
+  /** The "Promotion check" of track C (TS.promos.checkFor) for one promotion: its own lines when it gives them, else the facts
+      it returns. Lines are { text, bad } (bad: a condition that is not met, from C's ok:false). */
+  function promoCheckLines(d) {
+    if (!d) return [];
+    if (typeof d !== 'object') return [{ text: String(d), bad: false }];
+    if (Array.isArray(d.lines) && d.lines.length) {
+      return d.lines.map(function (l) { return { text: checkLineText(l), bad: !!(l && typeof l === 'object' && l.ok === false) }; }).filter(function (x) { return x.text; });
+    }
+    if (d.text) return [{ text: String(d.text), bad: false }];
+    var facts = promoFacts(d);
+    return facts ? [{ text: facts, bad: false }] : [];
+  }
+  /** The facts of a promotion given without lines (validity, card, quantity, real saving), as one line, or ''. */
+  function promoFacts(d) {
+    var P = TS.prices, parts = [];
+    var head = [d.title, d.sellerId && S.get('sellers', d.sellerId) ? S.get('sellers', d.sellerId).name : ''].filter(Boolean).join(' · ');
+    if (d.validTo) parts.push('valid until ' + P.dayText(d.validTo));
+    if (d.loyalty) parts.push(d.met ? 'with ' + d.loyalty + ' (you have it)' : 'needs ' + d.loyalty);
+    if (U.num(d.minQty, 0) > 1) parts.push('buy at least ' + d.minQty + (d.needOk === false ? ', more than you need' : ''));
+    if (typeof d.saving === 'number') parts.push(d.saving > 0.0005 ? 'real saving ' + money(d.saving) + (d.altSellerId && S.get('sellers', d.altSellerId) ? ' against ' + S.get('sellers', d.altSellerId).name : '') : 'no real saving against the best alternative');
+    if (d.reason) parts.push(String(d.reason));
+    else if (typeof d.saving !== 'number' && VERDICT_TEXT[d.verdict]) parts.push(VERDICT_TEXT[d.verdict]);
+    return parts.length ? (head ? head + ': ' : '') + parts.join(' · ') : '';
+  }
+  /** The heading of one promotion that comes with its own lines (track C: shop · title: the offer in words), or ''. */
+  function promoCheckHead(d) {
+    if (!d || typeof d !== 'object' || !(Array.isArray(d.lines) && d.lines.length)) return '';
+    var shop = d.shop || (d.sellerId && S.get('sellers', d.sellerId) ? S.get('sellers', d.sellerId).name : '');
+    var head = [shop, d.title].filter(Boolean).map(String).join(' · ');
+    return head + (d.text ? (head ? ': ' : '') + String(d.text) : '');
+  }
+  function promoCheckHtml(pid, it) {
+    var PR = TS.promos, PF = TS.pricefeed;
+    if (!PR || !PR.checkFor) return '';
+    // (integration) the purchase this sheet is about, and the promotions the shops' catalogues announce for later (track A2a,
+    // design D4: kept on the phone, never price records before they start), as the Plan's deals card has them
+    var opts = { itemId: it ? it.id : null, upcoming: PF && PF.upcomingFor ? function (ids) { return PF.upcomingFor(ids); } : null };
+    var data = guard(function () { return PR.checkFor(pid, S.snapshot(), opts); }, null);
+    if (!data) return '';
+    // data in a shape this sheet does not expect never breaks the sheet: the block is left out
+    return guard(function () { return promoCheckBlock(data); }, '');
+  }
+  /** A promotion the household's choices rule out (another brand for this purchase, an excluded shop…): named with why. */
+  function promoRejectedText(x) {
+    if (!x || typeof x !== 'object') return '';
+    var shop = x.sellerId && S.get('sellers', x.sellerId) ? S.get('sellers', x.sellerId).name : '';
+    var head = [shop, x.title].filter(Boolean).map(String).join(' · ');
+    var why = Array.isArray(x.reasons) ? x.reasons.filter(Boolean).map(String).join(', ') : '';
+    return head ? 'Not for you: ' + head + (why ? ' — ' + why : '') : '';
+  }
+  function promoCheckBlock(data) {
+    var list = !Array.isArray(data) && typeof data === 'object' ? [data.items, data.deals, data.checks].filter(Array.isArray)[0] || null : null;
+    var items = Array.isArray(data) ? data : list || [data], h = '', seen = {};
+    // the check's own summary ("Best: … saves 0.90 DT.", "The last promotion recorded ended on 20 Dec.") before the promotions
+    if (list && data.text) { h += '<div class="src-check-sum">' + esc(String(data.text)) + '</div>'; seen[String(data.text)] = true; }
+    (items || []).forEach(function (d) {
+      var head = promoCheckHead(d), mine = {};
+      var lines = promoCheckLines(d).filter(function (x) {
+        // the same words twice say nothing more (within one promotion; lines without a heading across the block)
+        var k = x.text, dup = head ? mine[k] : seen[k];
+        mine[k] = true; if (!head) seen[k] = true;
+        return !dup;
+      });
+      if (!lines.length) return;
+      if (head) h += '<div class="src-check-head">' + esc(head) + '</div>';
+      h += lines.map(function (x) { return '<div' + (x.bad ? ' class="src-check-no"' : '') + '>' + esc(x.text) + '</div>'; }).join('');
+    });
+    // (integration) track C's promotions ruled out by the household's choices (checkFor's rejected): named with why, never proposed
+    if (list && Array.isArray(data.rejected)) data.rejected.forEach(function (x) { var t = promoRejectedText(x); if (t && !seen[t]) { seen[t] = true; h += '<div class="src-check-no">' + esc(t) + '</div>'; } });
+    return h ? '<div class="src-check"><b>Promotion check</b>' + h + '</div>' : '';
+  }
+  var checking = {}; // product id → a "Check prices now" on its way
+  /** The item sheet's "Prices and sources" (design §6.2): one row per shop with its price, unit price, status, source, time
+      checked and page; "Best per …"; what the price feed found or could not find per retailer; Check prices now; the
+      Promotion check; Watch promotions (D13); Add a price you saw. Parts of modules that are absent are left out. */
+  function pricesSourcesHtml(p, it, ins) {
+    var P = TS.prices, now = new Date();
+    var rows = shopRows(ins), ups = upcomingRows(ins, p, now), lines = feedLines(p.id, ins, now), promo = promoCheckHtml(p.id, it);
+    // "Check prices now" only while some source is read on this phone: with every feed off a check reads nothing, and its
+    // "no price found online" would not be true (the per-shop lines say they are off).
+    var PF = TS.pricefeed, canCheck = !!(PF && PF.checkProduct) && anyFeedOn(), canWatch = !!(PF || (TS.promos && TS.promos.evaluate));
+    if (!rows.length && !ups.length && !lines.length && !promo && !canCheck && !canWatch) return '';
+    var base = P.comparableBase(ins.accepted.concat(ins.rejected).map(function (r) { return r.offer; }));
+    var h = '<div class="section-title">Prices and sources</div><div class="card flat src-card">';
+    if (rows.length || ups.length) {
+      h += '<p class="small muted" style="margin:0 0 4px">Every price says where it comes from and when it was checked' + (base && base !== 'pack' ? '; sizes are compared per ' + esc(unitLabel(base)) + ', never by the shelf price alone' : '') + '.</p>' +
+        rows.map(function (x) { return sourceRow(x, base, now); }).join('') + ups.map(function (x) { return upcomingRow(x, now); }).join('');
+    }
+    h += bestVerdict(ins, E.convenientId(S.snapshot())) + promo;
+    if (lines.length) h += '<div class="src-states">' + lines.map(function (t) { return '<p>' + esc(t) + '</p>'; }).join('') + '</div>';
+    h += '<div class="btns">' + (canCheck ? '<button class="btn soft small" data-action="feed-check" data-pid="' + esc(p.id) + '"' + (checking[p.id] ? ' disabled' : '') + '>' + icon('search') + (checking[p.id] ? 'Checking prices…' : 'Check prices now') + '</button>' : '') +
+      '<button class="btn soft small" data-action="add-price" data-pid="' + esc(p.id) + '"' + (it ? ' data-id="' + esc(it.id) + '"' : '') + '>' + icon('plus') + 'Add a price you saw</button></div>';
+    if (canWatch) h += '<label class="check-row"><input type="checkbox" data-change="feed-watch" data-id="' + esc(p.id) + '"' + (p.watchPromos ? ' checked' : '') + '> Watch promotions for this product</label>' +
+      '<p class="small muted" style="margin:0 0 0 28px">Items on your list are always watched; tick this to also see this product’s promotions on the Plan when it is not on the list.</p>';
+    return h + '</div>';
+  }
+
   function offerRow(r) {
     var o = r.offer;
     var pack = o.loose ? 'sold loose' : UNITS.fmtBase(o.pack.qty, o.pack.base);
@@ -72,11 +361,12 @@
     return '<div class="offer' + (rejected ? ' rejected' : '') + '"><div class="pinfo"><div class="pname">' + esc(r.seller ? r.seller.name : 'Unknown shop') +
       (r.role === 'preferred' ? ' <span class="chip green">your brand</span>' : r.role === 'accepted' ? ' <span class="chip">approved</span>' : '') + '</div>' +
       '<div class="pmeta">' + esc([o.brand, o.variant, pack, o.quality ? ['', 'basic', 'standard', 'premium'][o.quality] : ''].filter(Boolean).join(' · ')) + '</div>' +
-      '<div class="chips" style="margin-top:3px">' + V.statusChip(o.status) + V.verdictChip(r.promoVerdict) +
+      '<div class="chips" style="margin-top:3px">' + V.statusChip(o.status, r.seller) + V.verdictChip(r.promoVerdict) +
       (needMore ? '<span class="chip warn">Requires buying ' + esc(needMore.minPacks) + '</span>' : '') +
-      (o.promo && o.promo.expires ? '<span class="chip">ends ' + esc(TS.prices.dayLabel(o.promo.expires)) + '</span>' : '') +
+      // a verified (published) promotion's label already gives its last day
+      (o.promo && o.promo.expires && !(o.status && o.status.promoVerified) ? '<span class="chip">ends ' + esc(TS.prices.dayLabel(o.promo.expires)) + '</span>' : '') +
       (iq ? '<span class="chip warn">card price not counted</span>' : '') +
-      (o.derived && o.derived !== 'not-qualified' ? '<span class="chip warn">promo ended — regular price</span>' : '') + '</div>' +
+      (o.derived && o.derived !== 'not-qualified' ? '<span class="chip warn">' + (o.promoState === 'not-today' ? 'promo not valid today — regular price' : 'promo ended — regular price') + '</span>' : '') + '</div>' +
       (promoNote ? '<div class="pmeta">' + esc(promoNote) + '</div>' : '') +
       (rejected ? '<div class="pmeta" style="color:var(--danger)">' + esc(r.reasons.join(' · ')) + '</div>' : '') + '</div>' +
       '<div class="price">' + (r.cost ? money(r.cost.cost) : money(o.effPackPrice)) + '<small>' + esc(o.pack.base === 'pack' ? 'per pack' : up.join(' · ')) +
@@ -113,6 +403,7 @@
       h += '<form class="card flat" data-form="item-edit" data-id="' + esc(it.id) + '"><div class="grid2">' +
         field('Quantity', num('qty', it.qty)) + field('Unit', unitSelect('unit', it.unit)) + '</div>' +
         field('Brand for this purchase', input('brandOverride', it.brandOverride || '', 'list="dl-brands" placeholder="Use my preferences"')) +
+        pickedField(it) +
         field('Note', input('note', it.note || '', 'placeholder="e.g. ripe ones, big pack"')) +
         '<div class="btns" style="margin-top:0"><button class="btn primary" type="submit">Save</button>' +
         '<button class="btn quiet" type="button" data-action="item-done" data-id="' + esc(it.id) + '">' + (it.done ? 'Back on list' : 'In trolley') + '</button>' +
@@ -121,7 +412,9 @@
     // where to buy
     h += '<div class="section-title">Where to buy<button class="linkbtn" data-action="add-price" data-pid="' + esc(p.id) + '"' + (it ? ' data-id="' + esc(it.id) + '"' : '') + '>+ Add price</button></div>';
     if (!ins.accepted.length && !ins.rejected.length) {
-      h += '<div class="card flat"><p class="small" style="margin:0 0 8px"><b>No price recorded yet.</b> TuniSmart never invents prices — add one you saw, or look it up:</p>' + searchLinks(p.name) + '</div>';
+      // Only prices that start later (shown as "Not active yet" under Prices and sources): none applies today.
+      var later = ins.records.some(function (x) { return x.status && x.status.kind === 'upcoming'; });
+      h += '<div class="card flat"><p class="small" style="margin:0 0 8px"><b>' + (later ? 'No price that applies today.' : 'No price recorded yet.') + '</b> TuniSmart never invents prices — add one you saw, or look it up:</p>' + searchLinks(p.name) + '</div>';
     } else {
       h += '<div class="card">';
       if (ins.need) h += '<div class="small muted" style="margin-bottom:4px">For ' + esc(UNITS.fmtBase(ins.need.qty, ins.need.base)) + (ins.need.assumed ? ' (pack size assumed from the latest price)' : '') + ', cheapest acceptable first:</div>';
@@ -138,6 +431,8 @@
         (tr.brand ? ' (' + esc(tr.brand) + ')' : '') + ', ' + tr.points + ' prices (now ' + esc(UNITS.unitPriceLabels(tr.last, tr.base)[0]) + ').</div>';
       h += '<details class="more"><summary>Look it up online</summary>' + searchLinks(p.name) + '</details></div>';
     }
+    // prices and sources: where each shop's price comes from, what the online checks found, the promotion check
+    h += pricesSourcesHtml(p, it, ins);
     // stock
     var entries = INV.entriesFor(p.id, S.all('inventory'));
     // No stock yet: the base a trip will record it in (the latest price's pack, e.g. rice in kg, milk in L), else the product's own.
@@ -199,13 +494,18 @@
     // price history
     if (ins.records.length) {
       h += '<details class="more"><summary>Price history (' + ins.records.length + ')</summary>';
+      var hNow = new Date();
       ins.records.forEach(function (x) {
-        var r = x.rec, rp = r.promo && r.promo.kind ? r.promo : null;
+        var r = x.rec, rp = r.promo && r.promo.kind ? r.promo : null, days = rp ? TS.prices.promoWeekdays(rp) : null;
+        var read = TS.prices.isFeedSource(r.source); // read online: its title, validity and page
         h += '<div class="offer"><div class="pinfo"><div class="pname">' + money(r.price) + ' <span class="small muted">' + esc(r.loose ? 'per ' + unitLabel(x.unit.pack.base) : UNITS.fmtBase(x.unit.pack.qty, x.unit.pack.base)) + '</span></div>' +
-          '<div class="pmeta">' + esc([x.seller ? x.seller.name : '?', r.brand, r.quality ? ['', 'basic', 'standard', 'premium'][r.quality] : '', dateLabel(r.date)].filter(Boolean).join(' · ')) + '</div><div class="chips">' + V.statusChip(x.status) +
-          (rp ? '<span class="chip">promo: ' + esc(rp.kind) + '</span>' + (rp.expires ? '<span class="chip">ends ' + esc(TS.prices.dayLabel(rp.expires)) + '</span>' : '') +
+          '<div class="pmeta">' + esc([x.seller ? x.seller.name : '?', r.brand, r.quality ? ['', 'basic', 'standard', 'premium'][r.quality] : '', dateLabel(r.date)].filter(Boolean).join(' · ')) + '</div><div class="chips">' + V.statusChip(x.status, x.seller) +
+          (rp ? '<span class="chip">promo: ' + esc(rp.kind) + '</span>' + (rp.validFrom ? '<span class="chip">from ' + esc(TS.prices.dayLabel(rp.validFrom)) + '</span>' : '') +
+            (days ? '<span class="chip">' + esc(days.map(function (d) { return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d]; }).join('/')) + ' only</span>' : '') +
+            (rp.loyalty ? '<span class="chip">' + esc(rp.loyalty) + '</span>' : '') + (rp.expires ? '<span class="chip">ends ' + esc(TS.prices.dayLabel(rp.expires)) + '</span>' : '') +
             (rp.kind === 'conditional' && (rp.met || U.num(rp.refPrice) > 0) ? '<span class="chip' + (rp.met ? ' green">we qualify' : ' warn">not counted') + '</span>' : '') : '') +
           (r.editedAt ? '<span class="chip">edited</span>' : '') + '</div>' +
+          (read ? '<div class="pmeta src-meta">' + esc(sourceBits(r, x.seller, hNow).join(' · ')) + (safeUrl(r.url) ? ' ' + openLink(r.url) : '') + '</div>' : '') +
           (r.note ? '<div class="pmeta">' + esc(r.note) + '</div>' : '') + '</div>' +
           '<button class="icon-btn" data-action="price-edit" data-id="' + esc(r.id) + '" aria-label="Edit this price">' + icon('edit') + '</button>' +
           '<button class="icon-btn" data-action="price-delete" data-id="' + esc(r.id) + '" aria-label="Delete this price">' + icon('trash') + '</button></div>';
@@ -243,8 +543,33 @@
     var d = UI.formData(f), id = f.getAttribute('data-id');
     var q = U.num(d.qty);
     if (!(q > 0)) { UI.toast('Enter a quantity above 0'); return; }
-    A.updateItem(id, { qty: q, unit: d.unit, brandOverride: d.brandOverride || null, note: d.note || '' });
+    var upd = { qty: q, unit: d.unit, brandOverride: d.brandOverride || null, note: d.note || '' };
+    // (integration, track A1) Another brand: the article picked in the suggestions is no longer the one bought (its variant
+    // and size stay, shown under "Picked in the suggestions" where they can be cleared).
+    var was = S.get('listItems', id);
+    if (was && was.pickedFrom && U.key(was.brandOverride || '') !== U.key(upd.brandOverride || '')) upd.pickedFrom = null;
+    A.updateItem(id, upd);
     UI.toast('Saved');
+  });
+  /** (integration, track A1) The variant and pack size picked in the Add Items suggestions restrict the plan to them
+      (E.overridesFor): shown in the item sheet, each one cleared with a tap. */
+  function pickedField(it) {
+    var picks = V && V.pickedChoices ? V.pickedChoices(it) : [];
+    if (!picks.length) return '';
+    var one = picks.length === 1 ? (picks[0].what === 'pack' ? 'this size' : 'this variant') : 'this variant and size';
+    return field('Picked in the suggestions', '<div class="chips">' + picks.map(function (c) {
+      return '<button type="button" data-action="item-unpick" data-id="' + esc(it.id) + '" data-what="' + esc(c.what) + '" aria-label="Clear the ' +
+        (c.what === 'pack' ? 'pack size ' : 'variant ') + esc(c.text) + '">' + esc(c.text) + ' ✕</button>';
+    }).join('') + '</div>', 'The plan only buys ' + one + '. Tap to clear it and compare them all.');
+  }
+  UI.onClick('item-unpick', function (el) {
+    var it = S.get('listItems', el.getAttribute('data-id')), what = el.getAttribute('data-what');
+    if (!it || (what !== 'variant' && what !== 'pack')) return;
+    var upd = {};
+    upd[what === 'pack' ? 'packOverride' : 'variantOverride'] = null;
+    if (!(what === 'pack' ? it.variantOverride : it.packOverride)) upd.pickedFrom = null;
+    A.updateItem(it.id, upd);
+    UI.toast(what === 'pack' ? 'Any pack size now' : 'Any variant now');
   });
   UI.onClick('item-done', function (el) { var it = S.get('listItems', el.getAttribute('data-id')); if (it) { A.setDone(it.id, !it.done); UI.closeSheet(true); } });
   UI.onClick('item-remove', function (el) {
@@ -287,6 +612,62 @@
     UI.toast('Price deleted', 'Undo', function () { S.put('prices', Object.assign({}, r, { deleted: false })); });
   });
   UI.onClick('ext-link', function (el) { UI.native.openExternal(el.getAttribute('data-url')); });
+  /** The result of a price check in words: what was found, the best price per unit, the shops that cannot be read. */
+  function checkSummaryText(name, sum) {
+    if (!sum) return 'Could not check the prices of ' + name + ' — try again later';
+    var shops = U.num(sum.shops, 0), promos = U.num(sum.promos, 0), failed = Array.isArray(sum.failed) ? sum.failed : [], blocked = Array.isArray(sum.blocked) ? sum.blocked : [];
+    var nameOf = function (id) { var s = S.get('sellers', id); return s ? s.name : id; };
+    // sources that were not read this time (offline, an error, too many checks); 'native-only' = never read in this preview
+    var errs = failed.filter(function (f) { return f && f.result !== 'native-only'; });
+    if (!shops && errs.length && errs.every(function (f) { return f.result === 'offline'; })) return 'You are offline — the prices of ' + name + ' were not checked';
+    // the best price keeps its status (an indicative website price is never "the" price): "best 4.200 DT/L at MG (Website price · indicative)"
+    var bestSt = sum.best && sum.best.statusLabel ? String(sum.best.statusLabel).replace(/ · checked [^·]*$/, '') : '';
+    var t = shops ? 'Prices found online for ' + name + ' at ' + shops + ' shop' + (shops === 1 ? '' : 's') + (promos ? ' · ' + promos + ' promotion' + (promos === 1 ? '' : 's') : '') +
+      (sum.best && sum.best.unitLabel ? ' · best ' + sum.best.unitLabel + (sum.best.sellerId ? ' at ' + nameOf(sum.best.sellerId) : '') + (bestSt ? ' (' + bestSt + ')' : '') : '')
+      // with sources not read, "none found" is not said of them
+      : 'No price found online for ' + name + (errs.length ? '' : ' — add one you saw');
+    if (errs.length) t += ' · ' + errs.length + ' source' + (errs.length === 1 ? '' : 's') + ' could not be checked';
+    if (blocked.length) t += ' · ' + blocked.map(nameOf).join(', ') + ': no price online';
+    return t;
+  }
+  // "Check prices now" in the item sheet: one check of this product at every source the price feed reads (A2a), with toasts.
+  UI.onClick('feed-check', function (el) {
+    var PF = TS.pricefeed, pid = el.getAttribute('data-pid'), p = S.get('products', pid);
+    if (!PF || !PF.checkProduct || !p) return;
+    if (checking[pid]) { UI.toast('Already checking the prices of ' + p.name + '…'); return; }
+    if (!anyFeedOn()) { UI.toast('Reading prices online is switched off on this phone (Settings › Online prices)'); return; }
+    var token = {};
+    checking[pid] = token;
+    var settled = false, t = null;
+    function free() { if (checking[pid] === token) checking[pid] = false; }
+    function finish(sum) {
+      if (settled) return;
+      settled = true; free();
+      if (t) clearTimeout(t);
+      UI.toast(checkSummaryText(p.name, sum), null, null, 6000);
+      if (UI.sheetKey && UI.sheetKey() === 'product:' + pid) UI.refreshSheet(false);
+    }
+    // A slow check (queued behind a background pass, a slow site) frees the button after a minute — it is still running, so
+    // its answer is still said when it comes; nothing claims that it failed.
+    t = setTimeout(function () {
+      t = null;
+      if (settled) return;
+      free();
+      UI.toast('Still checking the prices of ' + p.name + ' — what is found will show in its sheet');
+      if (UI.sheetKey && UI.sheetKey() === 'product:' + pid) UI.refreshSheet(false);
+    }, 60000);
+    if (t && t.unref) t.unref();
+    UI.toast('Checking prices for ' + p.name + '…');
+    if (UI.sheetKey && UI.sheetKey() === 'product:' + pid) UI.refreshSheet(false);
+    try { PF.checkProduct(pid, { reason: 'manual' }, finish); } catch (e) { finish(null); if (root.console && console.warn) console.warn('TuniSmart:', e); }
+  });
+  // Watch promotions for a product that is not on the list (design D13): product.watchPromos.
+  UI.onChange('feed-watch', function (el) {
+    var p = S.get('products', el.getAttribute('data-id'));
+    if (!p) return;
+    A.updateProduct(p.id, { watchPromos: !!el.checked });
+    UI.toast(el.checked ? 'Promotions on ' + p.name + ' are watched, also when it is not on your list' : 'Promotions on ' + p.name + ' are watched only while it is on your list');
+  });
 
   // ---------- photos ----------
   function withFile(inputId, pid) {
@@ -328,7 +709,13 @@
       b.innerHTML = '<div class="cands">' + list.map(function (c, i) {
         return '<button class="cand" data-action="photo-pick" data-id="' + esc(pid) + '" data-i="' + i + '"><img src="' + esc(c.thumb) + '" alt="" loading="lazy"><b>' + esc(c.name || 'Unnamed') + '</b><small>' + esc([c.brands.join(', '), c.quantity].filter(Boolean).join(' · ')) + '</small><br><small>' + esc(c.match.label) + '</small></button>';
       }).join('') + '</div>';
-    }).catch(function () { var b = $('candBox'); if (b) b.innerHTML = '<p class="small muted">Photo search is not reachable right now. Try again later or take a photo.</p>'; });
+    }).catch(function (e) {
+      var b = $('candBox');
+      if (!b) return;
+      // (integration, track A1) the phone's shared Open Food Facts limit (8 searches a minute) is used up: not a network fault
+      b.innerHTML = e && e.limited ? '<p class="small muted">Too many Open Food Facts searches in the last minute. Try again in a minute, or take a photo.</p>'
+        : '<p class="small muted">Photo search is not reachable right now. Try again later or take a photo.</p>';
+    });
   }
   UI.onClick('photo-find', function (el) { photoFinder(el.getAttribute('data-id')); });
   UI.onSubmit('photo-search', function (f) { return runSearch(f.getAttribute('data-id'), UI.formData(f).q); });
@@ -398,10 +785,15 @@
     var quality = field('Quality', '<select class="input" name="quality">' + opt('', 'Not rated', q0 || '') + opt(1, 'Basic', q0) + opt(2, 'Standard', q0) + opt(3, 'Premium', q0) + '</select>',
       essentialCat && minQ > 0 ? 'Cat food is planned only at ' + ['', 'Basic', 'Standard', 'Premium'][Math.min(3, minQ)] + ' or better — rate it so it is not left out.' : '');
     var src0 = rec && rec.source ? rec.source : 'verified';
+    // A price read online keeps its source only while it says what the shop published (ticking "We qualify", a note…).
+    var readOnline = !!(rec && TS.prices.isFeedSource(rec.source));
     var h = '<form data-form="price-add" data-id="' + esc(p.id) + '"' + (it ? ' data-item="' + esc(it.id) + '"' : '') + (rec ? ' data-rec="' + esc(rec.id) + '"' : '') + '>' +
       field('Shop', '<select class="input" name="sellerId" data-change="seller-pick">' + sellers.map(function (s) { return opt(s.id, s.name, defSeller); }).join('') +
         (rec && !sellers.some(function (s) { return s.id === rec.sellerId; }) ? opt(rec.sellerId, 'Unknown shop', defSeller) : '') + opt('__new', '+ Another shop…', '') + '</select>') +
-      '<div class="field" id="newSellerBox" hidden><label>New shop name</label>' + input('newSeller', '', 'placeholder="e.g. Hanout Ali, Souk Ez-Zahra"') + '</div>' +
+      // A local shop (greengrocer, butcher, souk…) is created here with its type and, if wanted, where it is.
+      '<div class="field" id="newSellerBox" hidden><label>New shop name</label>' + input('newSeller', '', 'placeholder="e.g. Hanout Ali, Souk Ez-Zahra"') +
+        '<div class="grid2" style="margin-top:8px">' + field('Type', '<select class="input" name="newSellerType">' + CAT.SELLER_TYPES.map(function (t) { return opt(t.key, t.label, 'local'); }).join('') + '</select>') +
+        field('Where is it? (optional)', input('newSellerPlace', '', 'placeholder="e.g. near the pharmacy"')) + '</div></div>' +
       '<div class="grid2">' + field('Price (DT)', num('price', rec ? rec.price : '', 'required placeholder="0.000"')) + field('Brand', input('brand', last ? last.brand : (p.brand || ''), 'list="dl-brands"' + (brand0 !== null ? ' data-change="price-brand"' : ''))) + '</div>' +
       check('loose', looseDefault, 'Sold loose — price is per kg or per litre') +
       '<div id="packBox"' + (looseDefault ? ' hidden' : '') + '><div class="grid2">' + field('Pack size', num('packQty', last && !last.loose ? last.packQty : (p.packQty || 1))) +
@@ -410,7 +802,9 @@
       (p.category === 'cleaning' || p.category === 'personal' || p.category === 'cat' ? '<div class="grid2">' + field('Washes / uses per pack', num('packUses', last ? last.packUses : '')) +
         field('Counted as', '<select class="input" name="useKind">' + opt('wash', 'washes', last && last.useKind) + opt('use', 'uses / servings', last && last.useKind) + '</select>') + '</div>' : '') +
       field('Variant', input('variant', last ? last.variant : '', 'placeholder="e.g. 1/2 écrémé, 3 couches"')) +
-      field('Where does this price come from?', '<select class="input" name="source">' + opt('verified', 'Seen on the shelf / label', src0) + opt('receipt', 'On a receipt', src0) + opt('user', 'From memory', src0) + opt('estimate', 'Estimate / online / not sure', src0) + '</select>') +
+      field('Where does this price come from?', '<select class="input" name="source">' + (readOnline ? opt(rec.source, feedSourceLabel(rec), src0) : '') +
+        opt('verified', 'Seen on the shelf / label', src0) + opt('receipt', 'On a receipt', src0) + opt('user', 'From memory', src0) + opt('estimate', 'Estimate / online / not sure', src0) + '</select>',
+        readOnline ? 'Read online. A different price, pack, date or promotion is your own price: choose where you saw it.' : 'Prices you enter stay yours: they are never shown as a shop’s official price.') +
       field('Date seen', input('date', rec && rec.date ? rec.date : U.isoDate(new Date()), 'type="date"')) +
       field('Promotion', '<select class="input" name="promoKind" data-change="promo-kind">' + opt('', 'No promotion', kind0) + opt('discount', 'Reduced price (was … now …)', kind0) + opt('multibuy', 'Multi-buy (e.g. 3 for 10 DT)', kind0) +
         opt('bxgy', 'Buy X get Y free', kind0) + opt('second', 'Second one at −%', kind0) + opt('conditional', 'Only with a card / minimum spend', kind0) + '</select>') +
@@ -420,8 +814,11 @@
       '<div class="promo-box"' + box('second') + '>' + field('Discount on the 2nd (%)', num('pct', pv('pct'), 'placeholder="50"')) + '</div>' +
       '<div class="promo-box"' + box('conditional') + '>' + field('Condition', input('condition', pv('condition'), 'placeholder="e.g. with fidelity card, from 50 DT"')) +
         check('promoMet', !!(rp && rp.met), 'We qualify (we have the card / will spend the minimum)') + '</div>' +
+      // A promotion announced for later (a flyer): shown as "Not active yet" and never counted before its first day.
+      '<div class="promo-box"' + box('discount multibuy bxgy second conditional') + '>' + field('Promotion starts (optional)', input('validFrom', pv('validFrom'), 'type="date"'),
+        'Blank = running now. A later day shows it as “Not active yet” until then.') + '</div>' +
       '<div class="promo-box"' + box('discount multibuy bxgy second conditional') + '>' + field('Promotion ends', input('expires', pv('expires'), 'type="date"'),
-        'Blank = treated as ended ' + TS.prices.promoDays(p.category) + ' days after the date seen.') + '</div>' +
+        'Blank = treated as ended ' + TS.prices.promoDays(p.category) + ' days after the date seen. With a start day, that many days after it.') + '</div>' +
       (essentialCat ? quality + (brand0 !== null ? '<input type="hidden" name="brand0" value="' + esc(brand0) + '"><input type="hidden" name="quality0" value="' + esc(q0 || '') + '">' : '') : '') +
       '<details class="more"><summary>' + (essentialCat ? 'Ingredients, note' : 'Quality, ingredients, note') + '</summary>' + (essentialCat ? '' : quality) +
       field('Ingredients / composition', input('ingredients', last ? last.ingredients : '')) + field('Note', input('note', rec ? rec.note || '' : '')) + '</details>' +
@@ -460,21 +857,28 @@
   });
   UI.onSubmit('price-add', function (f) {
     var d = UI.formData(f), pid = f.getAttribute('data-id'), recId = f.getAttribute('data-rec');
+    var P = TS.prices, now = new Date(), catg = (S.get('products', pid) || {}).category;
     var price = U.num(d.price);
     if (!(price > 0)) { UI.toast('Enter the price in DT'); return; }
-    var sellerId = d.sellerId;
-    if (sellerId === '__new') {
-      if (!d.newSeller) { UI.toast('Enter the shop name'); return; }
-      sellerId = A.addSeller({ name: d.newSeller, type: 'local' }).id;
-    }
+    var cur = recId ? S.get('prices', recId) : null;
+    // A price read online (official, website, Open Prices) keeps that source only while it still says what was published.
+    var readOnline = !!(cur && P.isFeedSource(cur.source));
+    if (P.isFeedSource(d.source) && !(readOnline && d.source === cur.source)) { UI.toast('Choose where you saw this price'); return; }
+    var sellerId = d.sellerId, newShop = sellerId === '__new';
+    if (newShop && !d.newSeller) { UI.toast('Enter the shop name'); return; }
     var promo = null;
     if (d.promoKind) {
       promo = { kind: d.promoKind, refPrice: U.num(d.refPrice), multiQty: U.num(d.multiQty), multiPrice: U.num(d.multiPrice), buy: U.num(d.buy), get: U.num(d.get), pct: U.num(d.pct), condition: d.condition || '', expires: d.expires || null };
       if (d.promoKind === 'conditional') promo.met = !!d.promoMet;
+      if (d.validFrom) promo.validFrom = d.validFrom;
       if (d.promoKind === 'multibuy' && !(promo.multiQty > 1 && promo.multiPrice > 0)) { UI.toast('Enter how many and the total price'); return; }
       if (d.promoKind === 'bxgy' && !(promo.buy > 0 && promo.get > 0)) { UI.toast('Enter buy and get quantities'); return; }
       // A card / minimum-spend price is planned only for a household that qualifies; the others pay the regular price.
       if (d.promoKind === 'conditional' && !promo.met && !(promo.refPrice > 0)) { UI.toast('Enter the regular price on the tag, or tick “We qualify”'); return; }
+      if (promo.validFrom && promo.expires && String(promo.validFrom) > String(promo.expires)) { UI.toast('The promotion must start before it ends'); return; }
+      // What the form does not show (weekdays, loyalty card, minimum quantity, published text) stays with the same promotion.
+      var keep = cur && cur.promo && cur.promo.kind === promo.kind ? cur.promo : null;
+      if (keep) Object.keys(keep).forEach(function (k) { if (!(k in promo) && k !== 'validFrom') promo[k] = keep[k]; });
     }
     var quality = U.num(d.quality);
     // A quality pre-filled for one brand is never saved for another brand typed instead: that brand's own last rating, or none.
@@ -482,21 +886,38 @@
     var fields = {
       sellerId: sellerId, brand: d.brand, variant: d.variant, price: price, loose: !!d.loose,
       packQty: d.loose ? 1 : (U.num(d.packQty, 1) || 1), packUnit: d.loose ? d.looseUnit : d.packUnit,
-      packUses: U.num(d.packUses), useKind: d.useKind || null, date: d.date || U.isoDate(new Date()), source: d.source, promo: promo,
+      packUses: U.num(d.packUses), useKind: d.useKind || null, date: d.date || U.isoDate(now), source: d.source, promo: promo,
       quality: quality, ingredients: d.ingredients, note: d.note
     };
+    if (readOnline && d.source === cur.source && (newShop || sellerId !== cur.sellerId || changedFromPublished(cur, fields))) {
+      UI.toast('This price was read online — for another price, pack, date or promotion, choose where you saw it (shelf, receipt…)'); return;
+    }
+    if (newShop) {
+      // A local shop (greengrocer, butcher, souk…): its type, and where it is if the household said so.
+      var type = CAT.SELLER_TYPES.some(function (t) { return t.key === d.newSellerType; }) ? d.newSellerType : 'local';
+      var shop = A.addSeller({ name: d.newSeller, type: type }), place = String(d.newSellerPlace || '').trim().slice(0, 120);
+      if (place && !shop.locationNote) shop = A.updateSeller(shop.id, { locationNote: place }) || shop;
+      fields.sellerId = shop.id;
+    }
+    // Your own price instead of the one read online: a new record — the published one stays as it was, in the history.
+    var asOwn = readOnline && d.source !== cur.source;
+    if (asOwn) recId = null;
+    // A promotion announced for later counts from its first day; until then the plan uses the other prices.
+    var from = promo ? P.upcomingFrom({ promo: promo, date: fields.date }, now) : null;
+    var later = from ? 'Not active yet · from ' + P.dayText(from, now) + ' — counted from that day' : '';
     // The plan counts the regular price for a card price not confirmed, and for a promotion already over (a receipt entered later).
-    var unmet = promo && ((promo.kind === 'conditional' && !promo.met) || !TS.prices.promoActive({ promo: promo, date: fields.date }, new Date(), (S.get('products', pid) || {}).category)) ? ' · plan uses the regular price' : '';
+    var unmet = !from && promo && ((promo.kind === 'conditional' && !promo.met) || !P.promoActive({ promo: promo, date: fields.date }, now, catg)) ? ' · plan uses the regular price' : '';
     if (recId) {
       var up = A.updatePrice(recId, fields);
       UI.closeSheet();
       if (!up) { UI.toast('This price no longer exists'); return; }
-      UI.toast('Price updated' + (up.verdict ? ' · ' + up.verdict.label + unmet : ''), 'Undo', function () { S.put('prices', Object.assign({}, up.previous)); });
+      UI.toast('Price updated' + (later ? ' · ' + later : up.verdict ? ' · ' + up.verdict.label + unmet : ''), 'Undo', function () { S.put('prices', Object.assign({}, up.previous)); });
       return;
     }
     var res = A.addPrice(pid, fields);
     UI.closeSheet();
-    UI.toast(res.verdict ? res.verdict.label + unmet : 'Price saved (' + V.statusChip(TS.prices.status(res.record, new Date(), (S.get('products', pid) || {}).category)).replace(/<[^>]+>/g, '') + ')', null, null, res.verdict ? 6000 : 2400);
+    var saved = 'Price saved (' + P.localLabel(P.status(res.record, now, catg), S.get('sellers', fields.sellerId)) + ')' + (asOwn ? ' · the price read online is kept' : '');
+    UI.toast(later ? 'Price saved · ' + later : res.verdict ? res.verdict.label + unmet : saved, null, null, res.verdict || later ? 6000 : 2400);
   });
 
   // =================================================================================== stock
@@ -737,6 +1158,64 @@
   });
 
   // =================================================================================== settings
+  function andList(xs) { return xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1]; }
+  function isCommunitySource(s) { return s.feed === 'openprices' || s.id === 'openprices' || s.prices === 'community'; }
+  /** Sources whose prices this phone reads online (a price feed that exists and is switched on), Open Prices included. */
+  function feedsInUse() {
+    if (!TS.pricefeed) return [];
+    return allSources().filter(function (s) { return s && s.feed && s.prices && s.prices !== 'none' && feedOn(s.feed); });
+  }
+  /** "How TuniSmart decides", first paragraph: where prices come from. Without any price read online, the original text
+      (no live connection to any shop's catalogue); otherwise the shops read online, by name, and what their prices are worth. */
+  function pricesFromText() {
+    var auto = [], ind = [], comm = false;
+    feedsInUse().forEach(function (s) { if (isCommunitySource(s)) comm = true; else if (s.prices === 'auto') auto.push(s.name); else ind.push(s.name); });
+    var tail = 'Each price shows where it came from and how old it is; old prices are flagged, never shown as current.';
+    if (!auto.length && !ind.length && !comm) return 'Prices come only from what you record (shelf, receipt, memory or estimate). ' + tail + ' There is no live connection to any shop’s catalogue.';
+    var shops = auto.concat(ind);
+    return 'Prices come from what you record (shelf, receipt, memory or estimate)' + (shops.length ? ' and from the websites of ' + andList(shops) + ', read on this phone' : '') + '. ' +
+      (auto.length ? andList(auto) + ': official prices, current only while their published dates are valid (undated: ' + TS.prices.OFFICIAL_FRESH_DAYS + ' days after a check). ' : '') +
+      (ind.length ? andList(ind) + ': website prices, indicative only, never counted as current. ' : '') +
+      (comm ? 'Prices shared on Open Prices are shown as old, dated prices. ' : '') +
+      'A promotion announced for later shows as “Not active yet” and counts from its first day. ' + tail +
+      // no shop read online (only the community prices): still no connection to any shop's catalogue
+      (shops.length ? ' There is no live connection to the other shops’ catalogues: local shops (souk, butcher, greengrocer…) and the others have only the prices you see.'
+        : ' There is no live connection to any shop’s catalogue: every shop has only the prices you see.');
+  }
+  var PRICE_CAP = { auto: 'official prices read automatically', indicative: 'website prices, indicative only', none: 'no prices online' };
+  var PROMO_CAP = { auto: 'promotions from its catalogue', flyer: 'flyer link only, no prices read from it', none: 'no promotions online' };
+  /** Settings › Online prices: what each shop's website gives this phone, its note, its current flyers, and a switch per price
+      feed (TS.pricefeed.setEnabled through feed-enable). Hidden when the online price checks are not part of the app. */
+  function onlinePricesHtml() {
+    // shown only when the online price checks are part of the app: without them no source is read, whatever the table says
+    var PF = TS.pricefeed, list = PF ? allSources() : [], now = new Date(), P = TS.prices;
+    if (!list.length) return '';
+    var flyers = PF.flyers ? guard(function () { return PF.flyers(); }, []) : [];
+    if (!Array.isArray(flyers)) flyers = [];
+    var h = '<div class="section-title" id="set-online">Online prices</div><div class="card flat src-settings">' +
+      '<p class="small muted" style="margin-top:0">What this phone can read on each shop’s own website. A price read online always shows where it comes from and when it was checked; a shop with no prices online needs the prices you see.</p>';
+    list.forEach(function (s) {
+      if (!s || !s.name) return;
+      var caps = isCommunitySource(s) ? ['community prices, shown as old dated prices'] : [PRICE_CAP[s.prices] || PRICE_CAP.none, PROMO_CAP[s.promos] || PROMO_CAP.none];
+      var links = (flyers || []).filter(function (f) { return f && (f.retailer === s.id || (s.feed && f.retailer === s.feed)); }).map(function (f) {
+        var when = f.validFrom && f.validTo ? ' (' + P.dayText(f.validFrom, now) + ' – ' + P.dayText(f.validTo, now) + ')' : f.validTo ? ' (until ' + P.dayText(f.validTo, now) + ')' : '';
+        return openLink(f.url, 'View ' + (f.title || 'flyer') + when);
+      }).join(' ');
+      var canSwitch = !!(PF && PF.setEnabled && s.feed && s.prices !== 'none'), on = canSwitch && feedOn(s.feed);
+      h += '<div class="src-set"><div class="src-set-text"><span class="pname">' + esc(s.name) + '</span><span class="pmeta">' + esc(caps.join(' · ')) + '</span>' +
+        (s.note ? '<span class="pmeta">' + esc(s.note) + '</span>' : '') + (links ? '<span class="pmeta">' + links + '</span>' : '') + '</div>' +
+        (canSwitch ? '<label class="check-row src-toggle"><input type="checkbox" data-change="feed-enable" data-feed="' + esc(s.feed) + '"' + (on ? ' checked' : '') + '> Read</label>' : '') + '</div>';
+    });
+    return h + '</div>';
+  }
+  UI.onChange('feed-enable', function (el) {
+    var PF = TS.pricefeed, feed = el.getAttribute('data-feed'), on = !!el.checked;
+    if (!PF || !PF.setEnabled || !feed) return;
+    var ok = guard(function () { PF.setEnabled(feed, on); return true; }, false);
+    var src = allSources().filter(function (s) { return s && s.feed === feed; })[0], name = src ? src.name : feed;
+    UI.toast(!ok ? 'Could not change this setting' : on ? 'Prices of ' + name + ' are read online on this phone' : 'Prices of ' + name + ' are no longer read online on this phone');
+    UI.refreshSheet(true);
+  });
   function settingsHtml() {
     var hh = S.household();
     var tr = Object.assign({}, TS.optimizer.DEFAULT_TRANSPORT, hh.transport || {});
@@ -753,7 +1232,7 @@
     sellersSorted().forEach(function (s) {
       var t = CAT.SELLER_TYPES.filter(function (x) { return x.key === s.type; })[0];
       h += '<div class="inv"><button class="pinfo" data-action="seller-edit" data-id="' + esc(s.id) + '"><span class="pname">' + esc(s.name) + (s.id === cid ? ' <span class="chip green">usual shop</span>' : '') + (s.disabled ? ' <span class="chip">hidden</span>' : '') + '</span><span class="pmeta">' +
-        esc([t ? t.label : s.type, s.distanceKm !== null && s.distanceKm !== undefined ? trimNum(s.distanceKm) + ' km' : 'distance not set', s.zone, s.pluxee ? 'Pluxee' : ''].filter(Boolean).join(' · ')) + '</span></button></div>';
+        esc([t ? t.label : s.type, shopPlaceText(s), s.zone, s.pluxee ? 'Pluxee' : ''].filter(Boolean).join(' · ')) + '</span></button></div>';
     });
     h += '</div>';
     h += '<div class="section-title" id="set-trip">Trips</div>' + tripForm(tr);
@@ -765,30 +1244,91 @@
       '<div class="btns"><button class="btn quiet" data-action="banner-change">' + icon('image') + 'Change banner photo</button>' + (S.meta('bannerImage', null) ? '<button class="btn quiet" data-action="banner-reset">Default banner</button>' : '') + '</div></div>';
     var sh = V.shareState();
     h += '<div class="section-title">Live sharing</div><div class="card flat"><div class="row between"><span class="small">' + esc(sh.detail || sh.text) + '</span><button class="btn soft small" data-action="open-share">' + (SY.configured() ? 'Manage' : 'Set up') + '</button></div></div>';
+    h += onlinePricesHtml();
     h += '<div class="section-title">Your data</div><div class="card flat"><div class="btns" style="margin-top:0"><button class="btn quiet" data-action="export-backup">Save a backup</button><button class="btn quiet" data-action="import-backup">Restore / import</button></div>' +
       '<p class="small muted">A backup contains lists, prices, stock, trips, settings and your own photos (up to about 10 MB of photos; pictures found on Open Food Facts download again). When you restore, you choose: replace this phone’s data with the backup, or merge it, keeping newer changes made on this phone. You can also import a backup file from the previous TuniSmart version.</p>' +
       '<button class="btn danger full" data-action="reset-all">Erase everything on this phone</button></div>';
     h += '<details class="more"><summary>How TuniSmart decides</summary><div class="small muted" style="line-height:1.55">' +
-      '<p>Prices come only from what you record (shelf, receipt, memory or estimate). Each price shows where it came from and how old it is; old prices are flagged, never shown as current. There is no live connection to any shop’s catalogue.</p>' +
+      '<p>' + esc(pricesFromText()) + '</p>' +
       '<p>The plan picks the cheapest realistic total including travel. An extra shop is only added if it saves at least the amount you set per extra stop. Your brand and quality rules always come before the cheapest price.</p>' +
-      '<p>Savings are counted once per item. “Measured” needs a confirmed price paid and a shelf or receipt price at your usual shop; everything else is labelled as an estimate.</p>' +
+      '<p>Savings are counted once per item. “Measured” needs a confirmed price paid and a ' + (TS.pricefeed ? 'shelf, receipt or current official price' : 'shelf or receipt price') + ' at your usual shop; everything else is labelled as an estimate.</p>' +
       '<p>Photos from Open Food Facts are suggestions until you confirm them. Your own photos stay on the phone' + (SY.ready() ? ' and in your household’s private storage' : '') + '.</p></div></details>';
     return h;
   }
+  // ---------- trip settings: how you travel, from where, and when an extra stop is worth it (TS.trip) ----------
+  var TRIP_MODES = [['walk', 'On foot'], ['car', 'By car'], ['taxi', 'Taxi'], ['louage', 'Louage / bus']];
+  /** The note under the fuel price: the official pump price (dated, checked) or the household's own. */
+  function fuelNote(price) {
+    var T = TS.trip, p = U.num(price, null), off = T && p > 0 ? T.officialFuel(p) : null;
+    if (off) return 'Official price since ' + dateLabel(T.FUEL.date) + ' (' + off.label.toLowerCase() + '; checked ' + dateLabel(T.FUEL.checked) + ') — edit it if you pay another price.';
+    return p > 0 ? 'Your price.' : 'Enter the price you pay.';
+  }
+  function perKmText(l100, price, costPerKm) {
+    var a = U.num(l100, null), b = U.num(price, null);
+    if (a > 0 && b > 0) return 'Fuel ≈ ' + money(a / 100 * b) + ' per km (' + trimNum(a) + ' L/100 km × ' + trimNum(b) + ' DT/L).';
+    return 'Fill in both to count the fuel; until then ' + money(Math.max(0, U.num(costPerKm, 0.25))) + ' per km is used.';
+  }
+  function upFirst(t) { t = String(t || ''); return t ? t.charAt(0).toUpperCase() + t.slice(1) : ''; }
+  /** The usual shop's branch or place, under its choice in Trip settings. */
+  function usualPlace(id) {
+    var s = id ? S.get('sellers', id) : null, BR = TS.branches;
+    if (!s) return 'Savings are measured against your usual shop.';
+    return BR && BR.describe ? upFirst(BR.describe(s).text) : '';
+  }
   function tripForm(tr) {
-    // Choosing how you travel fills in its usual costs (transport-mode handler); online shops carry their own delivery fee.
-    var modes = TS.optimizer.TRANSPORT_MODES, mode = modes.filter(function (m) { return m.key === tr.mode; })[0] || modes[0];
+    // What a detour costs depends on how you travel: fuel by car (L/100 km × DT/L), a fare per km by taxi or louage,
+    // distance and minutes on foot. With the home and the shops on the map, the plan measures each detour (TS.trip).
+    var T = TS.trip, hh = S.household(), O = TS.optimizer;
+    var d = TS.branchsheet && TS.branchsheet.takeDraft ? TS.branchsheet.takeDraft('transport') : null; // back from "Set home"
+    var v = Object.assign({}, tr, d || {});
+    var mode = T && T.MODE_LABEL[v.mode] ? v.mode : 'car';
+    var tm = O.TRANSPORT_MODES.filter(function (m) { return m.key === mode; })[0] || O.TRANSPORT_MODES[0];
+    var ts = T ? T.settings(hh) : null, home = ts ? ts.home : null;
     // Preferred shopping area: one of the areas set on the shops (Shops › Area / zone).
-    var zones = [], seen = {}, zoneSel = tr.preferredZone || '';
+    var zones = [], seen = {}, zoneSel = v.preferredZone || '';
     S.all('sellers').forEach(function (s) { var z = String(s.zone || '').trim(), k = U.key(z); if (k && !seen[k]) { seen[k] = z; zones.push(z); } });
     if (zoneSel && seen[U.key(zoneSel)]) zoneSel = seen[U.key(zoneSel)]; else if (zoneSel) zones.push(zoneSel);
-    return '<form class="card flat" data-form="transport">' +
-      field('Usually travel by', '<select class="input" name="mode" data-change="transport-mode">' + modes.map(function (m) { return opt(m.key, m.label, mode.key); }).join('') + '</select>') +
-      '<div class="grid2">' + field('Cost per km (DT)', num('costPerKm', tr.costPerKm), '<span class="mode-hint">' + esc(mode.hint) + '</span>') + field('Cost per stop (DT)', num('perStopCost', tr.perStopCost), 'parking, time') + '</div>' +
-      '<div class="grid3">' + field('Default km', num('defaultDistanceKm', tr.defaultDistanceKm)) + field('Max shops', num('maxStops', tr.maxStops)) + field('Min DT / extra shop', num('minExtraStopSaving', tr.minExtraStopSaving)) + '</div>' +
-      field('Preferred shopping area', '<select class="input" name="preferredZone">' + opt('', 'No preference', zoneSel) + zones.map(function (z) { return opt(z, z, zoneSel); }).join('') + '</select>',
-        zones.length ? 'Visited first; a shop outside it must save twice the minimum.' : 'Give your shops an area under Shops to choose one.') +
-      '<p class="small muted" style="margin-top:0">An extra shop is only planned when it saves at least the minimum after travel. Set each shop’s distance under Shops for accurate costs.</p>' +
+    // Fuel price: the official pump price (verified and dated) is offered while none is saved.
+    var saved = U.num(v.fuelPrice, null), fuelPrice = d ? v.fuelPrice : (saved > 0 ? saved : (T ? T.FUEL.types[0].price : ''));
+    var thr = d ? U.num(d.minExtraStopSaving, 1) : (T ? T.threshold(hh.transport || {}) : U.num(v.minExtraStopSaving, 3));
+    var thrs = T ? T.THRESHOLDS : [0.5, 1, 3], custom = !thrs.some(function (x) { return Math.abs(x - thr) < 1e-9; });
+    var usualId = d ? (d.convenientSellerId || '') : (E.convenientId(S.snapshot()) || '');
+    // The usual shop is always offered (even online or switched off), else the first shop would be shown chosen and
+    // Save would make it the usual shop; a usual shop that is gone shows "None chosen" (and Save leaves it as it is).
+    var shops = S.all('sellers').filter(function (s) { return s.id === usualId || (s.type !== 'online' && !s.disabled); })
+      .sort(function (a, b) { return String(a.name || '').localeCompare(String(b.name || '')); });
+    var hasUsual = shops.some(function (s) { return s.id === usualId; });
+    var walkKmh = U.num(v.walkKmh, ts ? ts.walkKmh : 4.5);
+    // "Set home" and "Branch" open the branch picker (track B's TS.branchsheet, which registers branch-home / branch-open):
+    // drawn only when it is loaded, never as buttons that do nothing.
+    var picker = !!(TS.branchsheet && TS.branchsheet.open);
+    return '<form class="card flat trip-form" data-form="transport" data-mode="' + mode + '"><input type="hidden" name="mode" value="' + mode + '">' +
+      field('How do you go shopping?', '<div class="seg trip-modes">' + TRIP_MODES.map(function (m) {
+        return '<button type="button" class="' + (m[0] === mode ? 'on' : '') + '" data-action="trip-x-mode" data-mode="' + m[0] + '">' + esc(m[1]) + '</button>'; }).join('') + '</div>') +
+      '<div class="trip-sec trip-car"><div class="grid2">' + field('Fuel use (L/100 km)', num('fuelL100', v.fuelL100, 'placeholder="e.g. 6.5" data-change="trip-x-calc"')) +
+        field('Fuel price (DT/L)', num('fuelPrice', fuelPrice, 'placeholder="the price you pay" data-change="trip-x-calc"')) + '</div>' +
+        '<div class="small muted trip-fuel-note">' + esc(fuelNote(fuelPrice)) + '</div>' +
+        (T ? '<div class="chips trip-fuel-chips">' + T.FUEL.types.map(function (f) {
+          return '<button type="button" class="' + (U.num(fuelPrice) === f.price ? 'on' : '') + '" data-action="trip-x-fuel" data-price="' + f.price + '">' + esc(f.short + ' ' + trimNum(f.price)) + '</button>'; }).join('') + '</div>' : '') +
+        '<div class="small trip-out trip-perkm-out">' + esc(perKmText(v.fuelL100, fuelPrice, v.costPerKm)) + '</div></div>' +
+      '<div class="trip-sec trip-fare">' + field('Cost per km (DT)', num('costPerKm', v.costPerKm), '<span class="mode-hint">' + esc(tm.hint) + '</span>') + '</div>' +
+      '<div class="trip-sec trip-walk">' + field('Walking speed (km/h)', num('walkKmh', walkKmh)) +
+        '<p class="small muted" style="margin-top:0">On foot nothing is charged: the plan gives the extra distance and minutes, and warns about heavy items. A stop more than ' +
+        esc(trimNum(ts ? ts.maxWalkKm : 3)) + ' km out of your way is not planned on foot.</p></div>' +
+      '<div class="row between b-line"><span class="small">' + (home ? 'Trips start from <b>your home</b> (' + (home.source === 'gps' ? 'phone location' : 'set on the map') + ').' :
+        'Trips start from: <b>not set</b> — put your home on the map to measure each detour.') + '</span>' + (picker ? '<button class="btn ' + (home ? 'quiet' : 'soft') + ' small" type="button" data-action="branch-home">' + (home ? 'Change' : 'Set home') + '</button>' : '') + '</div>' +
+      field('Usual shop', '<select class="input" name="convenientSellerId" data-change="trip-x-usual">' + (hasUsual ? '' : opt('', 'None chosen', '')) + shops.map(function (s) { return opt(s.id, s.name, hasUsual ? usualId : ''); }).join('') + '</select>') +
+      '<div class="row between b-line"><span class="small muted trip-usual-place">' + esc(usualPlace(usualId)) + '</span>' + (picker ? '<button class="btn quiet small" type="button" data-action="branch-open" data-from-field="convenientSellerId">Branch</button>' : '') + '</div>' +
+      field('An extra stop is worth it from', '<div class="seg trip-thr">' + thrs.map(function (x) {
+        return '<button type="button" class="' + (Math.abs(thr - x) < 1e-9 ? 'on' : '') + '" data-action="trip-x-thr" data-v="' + x + '">' + esc(money(x, x < 1 ? 2 : 0)) + '</button>'; }).join('') + '</div>' +
+        '<input type="hidden" name="minExtraStopSaving" value="' + esc(trimNum(thr)) + '"><input type="hidden" name="thrChosen" value="' + (d && d.thrChosen ? '1' : '') + '">',
+        (custom ? 'Now ' + esc(money(thr)) + ' (your own amount); tap one to change it. ' : '') + 'What the stop must save after its extra fuel or fare.') +
+      '<p class="small muted" style="margin-top:0">Only the detour compared with your usual trip is counted: a shop on your way costs nothing extra.</p>' +
+      '<details class="more"><summary>More trip settings</summary>' +
+        '<div class="grid2">' + field('Cost per stop (DT)', num('perStopCost', v.perStopCost), 'parking, time; used while your home is not set') + field('Max shops', num('maxStops', v.maxStops)) + '</div>' +
+        field('Distance of a shop not on the map (km)', num('defaultDistanceKm', v.defaultDistanceKm), 'for shops with no place and no distance typed') +
+        field('Preferred shopping area', '<select class="input" name="preferredZone">' + opt('', 'No preference', zoneSel) + zones.map(function (z) { return opt(z, z, zoneSel); }).join('') + '</select>',
+          zones.length ? 'Visited first; a shop outside it must save twice the minimum.' : 'Give your shops an area under Shops to choose one.') + '</details>' +
       '<button class="btn primary full" type="submit">Save</button></form>';
   }
   function openSettings(section) {
@@ -797,8 +1337,10 @@
   }
   UI.onClick('open-settings', function (el) { openSettings(el.getAttribute('data-section')); });
   UI.onClick('open-trip-settings', function () {
-    var hh = S.household();
-    UI.openSheet('Trip settings', tripForm(Object.assign({}, TS.optimizer.DEFAULT_TRANSPORT, hh.transport || {})) + '<button class="btn quiet full" data-action="open-settings" data-section="shops">Shop distances &amp; Pluxee</button>', { key: 'trip-settings' });
+    // A function: shown again after "Set home" or "Branch" (pushed sheets), with the home and the values typed before.
+    UI.openSheet('Trip settings', function () {
+      return tripForm(Object.assign({}, TS.optimizer.DEFAULT_TRANSPORT, S.household().transport || {})) + '<button class="btn quiet full" data-action="open-settings" data-section="shops">Shop distances &amp; Pluxee</button>';
+    }, { key: 'trip-settings' });
   });
   UI.onSubmit('household', function (f) {
     var d = UI.formData(f), hh = S.household();
@@ -811,9 +1353,28 @@
     UI.toast('Saved');
   });
   UI.onSubmit('transport', function (f) {
-    var d = UI.formData(f), hh = S.household();
-    A.updateHousehold({ transport: Object.assign({}, hh.transport, { mode: d.mode, costPerKm: U.num(d.costPerKm, 0), perStopCost: U.num(d.perStopCost, 0), defaultDistanceKm: U.num(d.defaultDistanceKm, 3),
-      maxStops: Math.max(1, Math.min(6, Math.round(U.num(d.maxStops, 4)))), minExtraStopSaving: Math.max(0, U.num(d.minExtraStopSaving, 3)), preferredZone: d.preferredZone || '' }) });
+    var d = UI.formData(f), hh = S.household(), T = TS.trip;
+    var mode = T && T.MODE_LABEL[d.mode] ? d.mode : (TS.optimizer.TRANSPORT_MODES.some(function (m) { return m.key === d.mode; }) ? d.mode : 'car');
+    var l100 = U.num(d.fuelL100, null), price = U.num(d.fuelPrice, null);
+    l100 = l100 > 0 ? U.round(l100, 2) : null;
+    price = price > 0 ? U.round(price, 3) : null;
+    var next = Object.assign({}, hh.transport, { mode: mode, costPerKm: Math.max(0, U.num(d.costPerKm, 0)), perStopCost: Math.max(0, U.num(d.perStopCost, 0)), defaultDistanceKm: U.num(d.defaultDistanceKm, 3),
+      maxStops: Math.max(1, Math.min(6, Math.round(U.num(d.maxStops, 4)))), preferredZone: d.preferredZone || '' });
+    if (d.fuelPrice !== undefined) {
+      var off = T && price ? T.officialFuel(price) : null;
+      next.fuelL100 = l100;
+      next.fuelPrice = price;
+      // Only an official price has a source (design 2.4); the household's own price has none.
+      next.fuelPriceSource = off ? { kind: 'official', fuel: off.key, label: off.label, date: T.FUEL.date, checked: T.FUEL.checked, url: T.FUEL.url } : null;
+      if (mode === 'car' && l100 && price) next.costPerKm = U.round(l100 / 100 * price, 4); // the car's cost per km comes from its fuel
+    }
+    if (U.num(d.walkKmh, null) !== null) next.walkKmh = Math.max(2, Math.min(8, U.num(d.walkKmh)));
+    // The extra-stop rule is written only when one was tapped (then it is the household's choice: thresholdSetAt).
+    if (d.thrChosen) { next.minExtraStopSaving = Math.max(0, U.num(d.minExtraStopSaving, 1)); next.thresholdSetAt = new Date().toISOString(); }
+    else if (d.minExtraStopSaving !== undefined && d.thrChosen === undefined) next.minExtraStopSaving = Math.max(0, U.num(d.minExtraStopSaving, 3)); // an older form
+    var fields = { transport: next };
+    if (d.convenientSellerId && d.convenientSellerId !== E.convenientId(S.snapshot()) && S.get('sellers', d.convenientSellerId)) fields.convenientSellerId = d.convenientSellerId;
+    A.updateHousehold(fields);
     UI.toast('Trip settings saved — the plan is updated');
     if (UI.sheetKey() === 'trip-settings') UI.closeSheet(true);
   });
@@ -826,28 +1387,104 @@
     var hint = f.querySelector('.mode-hint');
     if (hint) hint.textContent = m.hint;
   });
+  function tripFormOf(el) { return el && el.closest ? el.closest('form[data-form="transport"]') : null; }
+  function tripCalc(f) {
+    var e = f.elements, price = e.fuelPrice ? e.fuelPrice.value : '';
+    var note = f.querySelector('.trip-fuel-note'), out = f.querySelector('.trip-perkm-out');
+    if (note) note.textContent = fuelNote(price);
+    if (out) out.textContent = perKmText(e.fuelL100 ? e.fuelL100.value : '', price, e.costPerKm ? e.costPerKm.value : '');
+    Array.prototype.forEach.call(f.querySelectorAll('[data-action="trip-x-fuel"]'), function (b) { b.classList.toggle('on', U.num(b.getAttribute('data-price')) === U.num(price)); });
+  }
+  // On foot / By car / Taxi / Louage: shows that way's fields and fills in its usual costs (as transport-mode does).
+  UI.onClick('trip-x-mode', function (el) {
+    var f = tripFormOf(el), m = el.getAttribute('data-mode');
+    if (!f || !f.elements.mode) return;
+    f.elements.mode.value = m;
+    f.setAttribute('data-mode', m);
+    Array.prototype.forEach.call(f.querySelectorAll('[data-action="trip-x-mode"]'), function (b) { b.classList.toggle('on', b === el); });
+    var tm = TS.optimizer.TRANSPORT_MODES.filter(function (x) { return x.key === m; })[0];
+    if (tm) {
+      if (f.elements.costPerKm) f.elements.costPerKm.value = trimNum(tm.costPerKm);
+      if (f.elements.perStopCost) f.elements.perStopCost.value = trimNum(tm.perStopCost);
+      var hint = f.querySelector('.mode-hint');
+      if (hint) hint.textContent = tm.hint;
+    }
+    tripCalc(f);
+  });
+  UI.onClick('trip-x-fuel', function (el) {
+    var f = tripFormOf(el);
+    if (!f || !f.elements.fuelPrice) return;
+    f.elements.fuelPrice.value = el.getAttribute('data-price');
+    tripCalc(f);
+  });
+  UI.onChange('trip-x-calc', function (el) { var f = tripFormOf(el); if (f) tripCalc(f); });
+  UI.onClick('trip-x-thr', function (el) {
+    var f = tripFormOf(el);
+    if (!f || !f.elements.minExtraStopSaving) return;
+    f.elements.minExtraStopSaving.value = el.getAttribute('data-v');
+    f.elements.thrChosen.value = '1';
+    Array.prototype.forEach.call(f.querySelectorAll('[data-action="trip-x-thr"]'), function (b) { b.classList.toggle('on', b === el); });
+  });
+  UI.onChange('trip-x-usual', function (el) {
+    var f = tripFormOf(el), t = f ? f.querySelector('.trip-usual-place') : null;
+    if (t) t.textContent = usualPlace(el.value);
+  });
   UI.onSubmit('cats', function (f) {
     var d = UI.formData(f), hh = S.household();
     A.updateHousehold({ pets: Object.assign({}, hh.pets, { dryGramsPerCatPerDay: U.num(d.dry), wetGramsPerCatPerDay: U.num(d.wet), litterKgPerWeek: U.num(d.litter),
       wetPouchesPerCatPerDay: U.num(d.pouches), litterLitresPerWeek: U.num(d.litterLitres) }) });
     UI.toast('Saved');
   });
-  UI.onClick('seller-edit', function (el) {
-    var s = el.getAttribute('data-id') ? S.get('sellers', el.getAttribute('data-id')) : null;
-    var cid = E.convenientId(S.snapshot());
-    var h = '<form data-form="seller"' + (s ? ' data-id="' + esc(s.id) + '"' : '') + '>' + field('Name', input('name', s ? s.name : '', 'required')) +
-      field('Type', '<select class="input" name="type">' + CAT.SELLER_TYPES.map(function (t) { return opt(t.key, t.label, s ? s.type : 'local'); }).join('') + '</select>') +
-      '<div class="grid2">' + field('Distance from home (km)', num('distanceKm', s ? s.distanceKm : '')) + field('Area / zone', input('zone', s ? s.zone : '', 'placeholder="shops close together share a zone"')) + '</div>' +
-      field('Delivery fee (DT, online shops)', num('deliveryFee', s ? s.deliveryFee : '')) +
-      check('pluxee', s ? s.pluxee : false, 'Accepts Pluxee') + check('convenient', s ? s.id === cid : false, 'This is our usual, most convenient shop (savings are measured against it)') +
-      check('disabled', s ? s.disabled : false, 'Hide this shop from plans') +
+  /** Settings › Shops and the shop sheet: where the shop is (its branch or map place, km from home) or its typed distance. */
+  function shopPlaceText(s) {
+    var d = TS.branches && TS.branches.describe ? TS.branches.describe(s) : null;
+    if (d && d.kind) return d.text;
+    return s.distanceKm !== null && s.distanceKm !== undefined ? trimNum(s.distanceKm) + ' km' : 'distance not set';
+  }
+  function sellerPlaceField(s) {
+    if (!s) return field('Branch / location', '<div class="small muted">Save the shop first, then choose its branch or put it on the map.</div>');
+    if (s.type === 'online') return '';
+    var BR = TS.branches, d = BR && BR.describe ? BR.describe(s) : null, chain = BR && BR.chainOfSeller ? BR.chainOfSeller(s) : null;
+    // the picker's button only when the branch sheet (track B) is loaded: it registers branch-open
+    return field('Branch / location', '<div class="row between b-line"><span class="small">' + esc(upFirst(d ? d.text : '')) + '</span>' +
+      (TS.branchsheet && TS.branchsheet.open ? '<button class="btn quiet small" type="button" data-action="branch-open" data-seller-id="' + esc(s.id) + '">' + (chain ? 'Choose branch' : 'Place on map') + '</button>' : '') + '</div>',
+      d && d.kind ? 'Trips are measured to this place once your home is set; the distance above is used until then.' : null);
+  }
+  function sellerFormHtml(id, shown) {
+    var s = id ? S.get('sellers', id) : null;
+    var cid = E.convenientId(S.snapshot()), usual = !!(s && s.id === cid);
+    // Back from the branch picker: the values typed before it (a distance typed by hand wins over the branch's).
+    var d = s && TS.branchsheet && TS.branchsheet.takeDraft ? TS.branchsheet.takeDraft('seller', s.id) : null;
+    var v = s ? Object.assign({}, s) : {};
+    if (d) {
+      v.name = d.name; v.type = d.type; v.zone = d.zone; v.deliveryFee = d.deliveryFee; v.pluxee = !!d.pluxee; v.disabled = !!d.disabled;
+      if (d.distanceKm !== shown.km) v.distanceKm = d.distanceKm;
+      if (d.locationNote !== undefined) v.locationNote = d.locationNote;
+    }
+    shown.km = s ? trimNum(v.distanceKm) : '';
+    return '<form data-form="seller"' + (s ? ' data-id="' + esc(s.id) + '"' : '') + '>' + field('Name', input('name', s ? v.name : '', 'required')) +
+      field('Type', '<select class="input" name="type">' + CAT.SELLER_TYPES.map(function (t) { return opt(t.key, t.label, s ? v.type : 'local'); }).join('') + '</select>') +
+      '<div class="grid2">' + field('Distance from home (km)', num('distanceKm', s ? v.distanceKm : '')) + field('Area / zone', input('zone', s ? v.zone : '', 'placeholder="shops close together share a zone"')) + '</div>' +
+      sellerPlaceField(s) +
+      // (integration, track A2b) where a shop is, in the household's words (entered with a price, shown with its prices)
+      (s && s.type === 'online' ? '' : field('Where it is (optional)', input('locationNote', s ? v.locationNote || '' : '', 'maxlength="120" placeholder="e.g. next to the pharmacy, at the market entrance"'))) +
+      field('Delivery fee (DT, online shops)', num('deliveryFee', s ? v.deliveryFee : '')) +
+      check('pluxee', s ? v.pluxee : false, 'Accepts Pluxee') + check('convenient', d ? !!d.convenient : usual, 'This is our usual, most convenient shop (savings are measured against it)') +
+      check('disabled', s ? v.disabled : false, 'Hide this shop from plans') +
+      '<input type="hidden" name="wasUsual" value="' + (usual ? '1' : '') + '">' +
       '<button class="btn primary full" type="submit">Save</button></form>';
-    UI.openSheet(s ? s.name : 'New shop', h, { push: true });
+  }
+  UI.onClick('seller-edit', function (el) {
+    var id = el.getAttribute('data-id') || null, s = id ? S.get('sellers', id) : null, shown = { km: null };
+    // A function: shown again after "Choose branch" (a pushed sheet) with the branch just chosen.
+    UI.openSheet(s ? s.name : 'New shop', function () { return sellerFormHtml(s ? s.id : null, shown); }, { push: true });
   });
   UI.onSubmit('seller', function (f) {
     var d = UI.formData(f), id = f.getAttribute('data-id');
     if (!d.name) { UI.toast('Enter a name'); return; }
     var fields = { name: d.name, type: d.type, distanceKm: U.num(d.distanceKm), zone: d.zone, deliveryFee: U.num(d.deliveryFee), pluxee: !!d.pluxee, disabled: !!d.disabled };
+    // A field the form shows (not for online shops): at most 120 characters, cleared when emptied.
+    if (d.locationNote !== undefined) fields.locationNote = String(d.locationNote || '').trim().slice(0, 120) || null;
     var s;
     if (id) s = A.updateSeller(id, fields);
     else {
@@ -860,7 +1497,7 @@
     }
     var msg = 'Saved', conv = f.elements.convenient;
     if (s && d.convenient) A.updateHousehold({ convenientSellerId: s.id });
-    else if (s && conv && conv.defaultChecked && s.id === E.convenientId(S.snapshot())) {
+    else if (s && conv && (f.elements.wasUsual ? f.elements.wasUsual.value === '1' : conv.defaultChecked) && s.id === E.convenientId(S.snapshot())) {
       // Unticked on the usual shop: clear both places the engine reads it from (household setting, the seller's own flag).
       if (S.household().convenientSellerId === s.id) A.updateHousehold({ convenientSellerId: null });
       if (s.convenient) A.updateSeller(s.id, { convenient: false });

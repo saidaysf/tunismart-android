@@ -1,0 +1,7 @@
+{"data":{"catalogList":[
+ {"cat_image":null,"catalog_url":"https://view.publitas.com/exemple_tn/catalogue-exemple-fin-annee/","catalogue_id":"301","from_date_cat":"2026-12-16","to_date_cat":"2026-12-31","image_alt":"","image_url":"","is_new":"1","online_start_date":"2026-12-16","online_to_date":"2026-12-31","store_type":"carrefour","title":"Catalogue Exemple - Fin d'année"},
+ {"cat_image":null,"catalog_url":"https://view.publitas.com/exemple_tn/catalogue-exemple-express/","catalogue_id":"302","from_date_cat":"2026-12-20","to_date_cat":"2027-01-02","store_type":"carrefour_express","title":"Catalogue Exemple Express"},
+ {"cat_image":null,"catalog_url":"https://view.publitas.com/exemple_tn/ancien/","catalogue_id":"290","from_date_cat":"2026-11-01","to_date_cat":"2026-11-15","store_type":"carrefour","title":"Ancien catalogue"},
+ {"cat_image":null,"catalog_url":"https://view.publitas.com/exemple_tn/bientot/","catalogue_id":"305","from_date_cat":"2027-01-03","to_date_cat":"2027-01-15","store_type":"carrefour","title":"Catalogue à venir"},
+ {"cat_image":null,"catalog_url":"javascript:alert(1)","catalogue_id":"306","from_date_cat":"2026-12-16","to_date_cat":"2026-12-31","store_type":"carrefour","title":"Bad link"}
+]}}

@@ -2,10 +2,14 @@
    A price record:
    { id, productId, sellerId, brand, variant, price (pack price, DT), packQty, packUnit, loose (priced per kg/L),
      packUses + useKind ('wash'|'use') for detergents etc., date 'YYYY-MM-DD',
-     source: 'verified' | 'receipt' | 'user' | 'estimate',
+     source: 'verified' | 'receipt' | 'user' | 'estimate'
+             | 'official' (the retailer's own published price) | 'online' (published, but indicative or undated) | 'community' (Open Prices),
      promo: null | { kind: 'discount'|'multibuy'|'bxgy'|'second'|'conditional', refPrice, multiQty, multiPrice, buy, get, pct, condition, expires,
-                     met (conditional only: the household has the card / reaches the minimum) },
-     quality (1 basic, 2 standard, 3 premium), ingredients, note, by, createdAt, editedAt, editedBy }
+                     met (conditional only: the household has the card / reaches the minimum),
+                     validFrom (first day), days ([0..6], 0 = Sunday: valid those weekdays only), loyalty, minQty, text },
+     quality (1 basic, 2 standard, 3 premium), ingredients, note, by, createdAt, editedAt, editedBy,
+     online checks also write: feed, retailer, title, url, checkedAt (ISO time; date = its local day), sku, barcode, regularPrice,
+     validFrom / validTo ('YYYY-MM-DD', inclusive, the local — Tunisian — day), indicative }
    An offer whose price does not come straight from its latest record carries `derived`:
      'regular-after-promo' (the promotion ended: the shelf price, or the tag's regular price), 'previous-regular' (an older regular
      record of the same pack) or 'not-qualified' (a card / minimum-spend price the household has not confirmed: costed at the regular price). */
@@ -16,10 +20,20 @@
   var UNITS = TS.units || (typeof require === 'function' ? require('./units.js') : null);
 
   var FRESH = { produce: 1, meat: 1, poultry: 1, fish: 1 };
-  var WEIGHT = { verified: 1, receipt: 0.95, user: 0.8, historical: 0.45, estimate: 0.35 };
+  // official: a retailer's current published price; online: published but indicative (not current); upcoming: not started (never planned).
+  var WEIGHT = { verified: 1, official: 0.97, receipt: 0.95, user: 0.8, online: 0.5, historical: 0.45, estimate: 0.35, upcoming: 0 };
   /** A promotion recorded without an end date is not assumed to last for ever: it counts this many days after the date seen. */
   var PROMO_DAYS = 14, PROMO_DAYS_FRESH = 7;
+  /** An official price without validity dates is current for this many days after its last successful check. */
+  var OFFICIAL_FRESH_DAYS = 3;
+  /** Shops that only ever have the household's own prices: those prices say "entered by you", never anything official-looking. */
+  var LOCAL_SELLER_TYPES = { local: 1, souk: 1, produce: 1, butcher: 1, poultry: 1, fish: 1, droguerie: 1, bulk: 1, wholesale: 1 };
+  /** Sources written by the online price checks (the price form never offers them). */
+  var FEED_SOURCES = { official: 1, online: 1, community: 1 };
+  /** How each connector's prices are named in labels ("Official price · Aziza catalogue · checked 2 h ago"). */
+  var FEED_NAMES = { aziza: 'Aziza catalogue', mg: 'mg.tn', carrefour: 'carrefour.tn', openprices: 'Open Prices' };
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
   function staleDays(category) { return FRESH[category] ? 21 : 60; }
   function promoDays(category) { return FRESH[category] ? PROMO_DAYS_FRESH : PROMO_DAYS; }
@@ -28,18 +42,136 @@
   /** A promotion condition as typed ("with fidelity card, from 60 DT") without its leading "with", so texts can say "only with …". */
   function conditionText(c) { return String(c || '').replace(/^\s*(only\s+)?(with|avec)\s+/i, '').trim(); }
 
+  // ---------------------------------------------------------------- days and times of the online checks
+  /** Milliseconds of a time given as a Date, a number or an ISO text ('YYYY-MM-DD' alone = that local day's midnight), or null. */
+  function timeOf(x) {
+    if (x === null || x === undefined || x === '') return null;
+    if (x instanceof Date) return isNaN(x.getTime()) ? null : x.getTime();
+    if (typeof x === 'number') return isFinite(x) ? x : null;
+    var s = String(x);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return U.parseDate(s).getTime();
+    var t = Date.parse(s);
+    return isNaN(t) ? null : t;
+  }
+  /** The phone's local calendar day 'YYYY-MM-DD' of a time (in Tunisia, the Tunisian day), or null. */
+  function dayOf(x) {
+    if (typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x)) return x;
+    var t = timeOf(x);
+    return t === null ? null : U.isoDate(new Date(t));
+  }
+  /** A published day (validFrom, validTo, expires) as 'YYYY-MM-DD': the day as written, whatever time follows it. */
+  function dayField(v) {
+    if (v === null || v === undefined || v === '') return null;
+    var m = /^(\d{4}-\d{2}-\d{2})/.exec(String(v));
+    return m ? m[1] : dayOf(v);
+  }
+  /** '12 Nov', with the year when it is not the year of `now' ('12 Nov 2025'). */
+  function dayText(d, now) {
+    var x = U.parseDate(d), y = U.parseDate(now || new Date());
+    return dayLabel(x) + (x.getFullYear() !== y.getFullYear() ? ' ' + x.getFullYear() : '');
+  }
+  /** 'checked 2 h ago', 'checked 25 min ago', 'checked today' (only the day known), 'checked yesterday', 'checked 3 d ago'. */
+  function checkedText(at, now) {
+    var t = timeOf(at), n = timeOf(now || new Date());
+    if (t === null || n === null) return '';
+    var days = Math.max(0, U.daysBetween(new Date(t), new Date(n)));
+    var dayOnly = typeof at === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(at), mins = (n - t) / 60000;
+    if (dayOnly || mins < 0) return 'checked ' + U.ageLabel(days);
+    if (mins < 1) return 'checked just now';
+    // rounded to the unit shown: 59.7 min is "1 h ago", never "60 min ago" (nor 23.8 h "24 h ago")
+    if (mins < 59.5) return 'checked ' + Math.round(mins) + ' min ago';
+    if (mins < 23.5 * 60) return 'checked ' + Math.max(1, Math.round(mins / 60)) + ' h ago';
+    return 'checked ' + U.ageLabel(days);
+  }
+  function hostOf(url) { var m = /^https?:\/\/(?:www\.)?([^\/?#:]+)/i.exec(String(url || '')); return m ? m[1].toLowerCase() : ''; }
+  /** Where an online price comes from, for labels: the connector's name, else the page's site. */
+  function sourceName(rec) { return (rec && (FEED_NAMES[rec.feed] || hostOf(rec.url))) || ''; }
+  function isFeedSource(source) { return !!FEED_SOURCES[source]; }
+  function isLocalSeller(seller) { return !!(seller && LOCAL_SELLER_TYPES[seller.type]); }
+  /** The status label to show next to a price at a shop: at a local shop (souk, butcher, droguerie…) the household's own prices
+      say "Entered by you", so they never look like a shop's official price. Other kinds and shops keep their label. */
+  function localLabel(st, seller) {
+    if (!st) return '';
+    if (isLocalSeller(seller) && (st.kind === 'verified' || st.kind === 'user')) return 'Entered by you · ' + U.ageLabel(st.ageDays);
+    return st.label;
+  }
+
+  // ---------------------------------------------------------------- promotion validity
+  /** Weekdays a promotion is limited to ([0..6], 0 = Sunday), or null when it runs every day. */
+  function promoWeekdays(p) {
+    if (!p || !p.days || !p.days.length) return null;
+    var out = [];
+    for (var i = 0; i < p.days.length; i++) {
+      var d = Number(p.days[i]);
+      if (d >= 0 && d <= 6 && Math.floor(d) === d && out.indexOf(d) === -1) out.push(d);
+    }
+    return out.length && out.length < 7 ? out.sort() : null;
+  }
+  // The weekday of the phone's local day (an ISO time is read in local time, as dayOf does — not as its UTC date).
+  function onPromoDay(p, now) { var ds = promoWeekdays(p); return !ds || ds.indexOf(U.parseDate(dayOf(now) || now).getDay()) !== -1; }
+  /** 'Fri', 'Fri/Sat' — the weekdays a promotion is limited to. */
+  function weekdaysLabel(ds) { return (ds || []).map(function (d) { return WEEKDAYS[d]; }).join('/'); }
+  /** First day of a promotion: its own start, else the start of the price it is on (a weekly catalogue). */
+  function promoStart(rec) { return dayField(rec.promo && rec.promo.validFrom) || dayField(rec.validFrom); }
+  /** First day of a price or promotion that has not started yet (validFrom / promo.validFrom after today), else null. */
+  function upcomingFrom(rec, now) {
+    if (!rec) return null;
+    var today = dayOf(now || new Date()), from = null;
+    [dayField(rec.validFrom), rec.promo && rec.promo.kind ? dayField(rec.promo.validFrom) : null].forEach(function (d) {
+      if (d && d > today && (!from || d < from)) from = d;
+    });
+    return from;
+  }
+  /** A record that does not apply yet ("Not active yet"): never an offer, never in the history. */
+  function isUpcoming(rec, now) { return !!upcomingFrom(rec, now); }
+
   function promoActive(rec, now, category) {
     if (!rec || !rec.promo || !rec.promo.kind) return false;
     now = now || new Date();
+    var start = promoStart(rec);
+    if (start && dayOf(now) < start) return false; // not started yet
+    if (!onPromoDay(rec.promo, now)) return false; // a single-day offer on another weekday
     if (rec.promo.expires) return U.daysBetween(now, rec.promo.expires) >= 0;
-    return U.daysBetween(rec.date || rec.createdAt || now, now) <= promoDays(category);
+    var end = dayField(rec.validTo);
+    if (end) return dayOf(now) <= end; // a catalogue promotion lasts as long as its catalogue
+    return U.daysBetween(start || rec.date || rec.createdAt || now, now) <= promoDays(category);
+  }
+  /** A promotion that starts after today. */
+  function promoUpcoming(rec, now) {
+    if (!rec || !rec.promo || !rec.promo.kind) return false;
+    var start = promoStart(rec);
+    return !!start && dayOf(now || new Date()) < start;
+  }
+  /** Where a promotion stands today: 'active', 'upcoming' (starts later), 'not-today' (inside its dates, but limited to other
+      weekdays), 'ended', or null (no promotion). */
+  function promoState(rec, now, category) {
+    if (!rec || !rec.promo || !rec.promo.kind) return null;
+    now = now || new Date();
+    if (promoActive(rec, now, category)) return 'active';
+    if (promoUpcoming(rec, now)) return 'upcoming';
+    if (!onPromoDay(rec.promo, now) && promoActive(Object.assign({}, rec, { promo: Object.assign({}, rec.promo, { days: null }) }), now, category)) return 'not-today';
+    return 'ended';
   }
 
   /** Last day a promotion counts: its end date, or (assumed: true) the default window after the date seen. */
   function promoEnd(rec, category) {
     if (!rec || !rec.promo || !rec.promo.kind) return null;
     if (rec.promo.expires) return { date: U.isoDate(rec.promo.expires), assumed: false };
-    return { date: U.isoDate(U.addDays(rec.date || rec.createdAt || new Date(), promoDays(category))), assumed: true };
+    if (dayField(rec.validTo)) return { date: dayField(rec.validTo), assumed: false };
+    return { date: U.isoDate(U.addDays(promoStart(rec) || rec.date || rec.createdAt || new Date(), promoDays(category))), assumed: true };
+  }
+  /** The next day after today that a promotion limited to some weekdays runs again within its dates, or null when none is left
+      (or it runs every day). */
+  function nextPromoDay(rec, now, category) {
+    var ds = rec && rec.promo && rec.promo.kind ? promoWeekdays(rec.promo) : null;
+    if (!ds) return null;
+    var end = promoEnd(rec, category), today = dayOf(now || new Date());
+    for (var i = 1; i <= 7; i++) {
+      var x = U.isoDate(U.addDays(today, i));
+      if (end && end.date && x > end.date) return null;
+      if (ds.indexOf(U.parseDate(x).getDay()) !== -1) return x;
+    }
+    return null;
   }
 
   /** Packs that must be bought to get the promotional price. */
@@ -91,10 +223,57 @@
     };
   }
 
+  function mkStatus(kind, age, label, extra) {
+    var st = { kind: kind, ageDays: age, weight: WEIGHT[kind], current: kind === 'verified' || kind === 'receipt' || kind === 'user' || kind === 'official', label: label };
+    return extra ? Object.assign(st, extra) : st;
+  }
+  /** "until 29 Dec", "today only", "Fri only · until 31 Dec" — the validity of an active published promotion. */
+  function promoUntil(rec, now) {
+    var p = rec.promo, end = dayField(p.expires) || dayField(rec.validTo), ds = promoWeekdays(p), parts = [];
+    if (end && end === dayOf(now)) return 'today only';
+    if (ds) parts.push(weekdaysLabel(ds) + ' only');
+    if (end) parts.push('until ' + dayText(end, now));
+    return parts.join(' · ') || checkedText(rec.checkedAt || rec.date, now);
+  }
+  /** Status of a price read online (design §2.2): official = the retailer's published price, current while today is inside its
+      validFrom..validTo (inclusive), or — without dates — up to OFFICIAL_FRESH_DAYS after its last check; then historical ("Old
+      price"), never current. online = published but indicative (or undated): never current. community (Open Prices) = dated
+      observations of other people: always historical. */
+  function feedStatus(rec, now, category, age) {
+    var today = dayOf(now), checked = rec.checkedAt || rec.date || rec.createdAt;
+    var checkDays = Math.max(0, U.daysBetween(dayOf(checked) || today, today));
+    var to = dayField(rec.validTo), ended = !!(to && today > to);
+    var extra = { source: rec.source, feed: rec.feed || null, checkedAt: rec.checkedAt || null };
+    if (rec.source === 'community') {
+      return mkStatus('historical', age, 'Community price · ' + (FEED_NAMES[rec.feed] || 'Open Prices') + ' · ' + dayText(rec.date || checked || now, now), Object.assign(extra, { community: true }));
+    }
+    if (ended) return mkStatus('historical', age, 'Old price · valid until ' + dayText(to, now), extra);
+    if (rec.source === 'online' || rec.indicative) {
+      if (checkDays > staleDays(category)) return mkStatus('historical', age, 'Old price · ' + checkedText(checked, now), extra);
+      return mkStatus('online', age, 'Website price' + (rec.indicative ? ' · indicative' : '') + ' · ' + checkedText(checked, now), Object.assign(extra, { indicative: !!rec.indicative }));
+    }
+    if (!to && checkDays > OFFICIAL_FRESH_DAYS) return mkStatus('historical', age, 'Old price · ' + checkedText(checked, now), extra);
+    if (promoActive(rec, now, category)) return mkStatus('official', age, 'Verified promotion · ' + promoUntil(rec, now), Object.assign(extra, { promoVerified: true }));
+    // A published reduced or card price (the record's price is the promotion's own) whose promotion does not apply today — a
+    // day a single-day offer does not run, or after the promotion's end: not today's price. "Not active today" until its next
+    // day, else an old price; never the shop's current official price. (Multi-buys keep the shelf price: it still applies.)
+    if (rec.promo && rec.promo.kind && observedRegular(rec) === null) {
+      var ds = promoWeekdays(rec.promo), next = nextPromoDay(rec, now, category), pe = promoEnd(rec, category);
+      if (next) return mkStatus('upcoming', age, 'Not active today · ' + weekdaysLabel(ds) + ' only · next ' + dayText(next, now), Object.assign(extra, { upcoming: true, from: next }));
+      return mkStatus('historical', age, 'Old price · ' + (ds && !(pe && pe.date < today) ? weekdaysLabel(ds) + ' offer over' : 'promotion ended' + (pe && pe.date ? ' ' + dayText(pe.date, now) : '')), extra);
+    }
+    var name = sourceName(rec);
+    return mkStatus('official', age, 'Official price' + (name ? ' · ' + name : '') + ' · ' + checkedText(checked, now), extra);
+  }
+
   /** Classify how trustworthy/current a price is. */
   function status(rec, now, category) {
     var age = U.daysBetween(rec.date || rec.createdAt || now, now || new Date());
     if (age < 0) age = 0;
+    // Not started yet (a future catalogue, a promotion announced for later): shown as such, never as a price that applies today.
+    var from = upcomingFrom(rec, now || new Date());
+    if (from) return mkStatus('upcoming', age, 'Not active yet · from ' + dayText(from, now), { upcoming: true, from: from });
+    if (FEED_SOURCES[rec.source]) return feedStatus(rec, now || new Date(), category, age);
     var kind;
     if (rec.source === 'estimate') kind = 'estimate';
     else if (age > staleDays(category)) kind = 'historical';
@@ -134,7 +313,11 @@
       effPackPrice: up.effPackPrice, regularPackPrice: up.regularPackPrice,
       unitPrice: up.unitPrice, regularUnitPrice: up.regularUnitPrice, perUse: up.perUse,
       promo: active ? rec.promo : null, minPacks: active ? promoMinPacks(rec) : 1,
-      status: status(rec, now, category), derived: derived || null, date: rec.date
+      status: status(rec, now, category), derived: derived || null, date: rec.date,
+      // where an online price comes from, for the item sheet (null / '' for the household's own prices)
+      source: rec.source || null, feed: rec.feed || null, retailer: rec.retailer || null, url: rec.url || null, checkedAt: rec.checkedAt || null,
+      title: rec.title || '', validFrom: dayField(rec.validFrom), validTo: dayField(rec.validTo), indicative: !!rec.indicative,
+      regularPrice: U.num(rec.regularPrice, null)
     };
   }
 
@@ -176,7 +359,8 @@
       offer.ifQualified for advice. */
   function latestOffers(records, now, category) {
     now = now || new Date();
-    var valid = (records || []).filter(function (r) { return r && !r.deleted && U.num(r.price, 0) > 0; });
+    // A price or promotion that has not started yet is no offer (it is shown as "Not active yet" in the item sheet).
+    var valid = (records || []).filter(function (r) { return r && !r.deleted && U.num(r.price, 0) > 0 && !isUpcoming(r, now); });
     var groups = U.groupBy(valid, offerKey);
     var out = [];
     Object.keys(groups).forEach(function (k) {
@@ -184,7 +368,8 @@
       var latest = recs[0], p = latest.promo, o;
       if (p && p.kind && !promoActive(latest, now, category)) {
         o = regularFallback(latest, recs.slice(1), valid, now, category, 'ended');
-        if (o) out.push(o);
+        // Why the promotion does not apply: 'not-today' for a single-day offer on another weekday (it has not ended).
+        if (o) { o.promoState = promoState(latest, now, category); out.push(o); }
         return;
       }
       if (p && p.kind === 'conditional' && !p.met) {
@@ -220,7 +405,8 @@
   }
 
   /** Regular (non-promo) unit-price history for a product, optionally for one brand. Each point keeps its offer key
-      (shop, brand, variant, pack) so trends can stay within one product at one shop. */
+      (shop, brand, variant, pack) so trends can stay within one product at one shop, and its status kind and source (official,
+      online and community prices are points too). Estimates, tags' "was" claims and prices not started yet are left out. */
   function history(records, opts) {
     opts = opts || {};
     var now = opts.now || new Date();
@@ -231,6 +417,7 @@
       if (!r || r.deleted || !(U.num(r.price, 0) > 0)) return false;
       if (opts.excludeId && r.id === opts.excludeId) return false;
       if (r.source === 'estimate') return false;
+      if (isUpcoming(r, now)) return false;
       if (brandKey !== null && U.key(r.brand) !== brandKey) return false;
       var age = U.daysBetween(r.date, now);
       return age >= 0 && age <= days;
@@ -242,7 +429,7 @@
       var pack = up.pack;
       if (base && pack.base !== base) return null;
       return { date: r.date, sellerId: r.sellerId, brand: r.brand || '', variant: r.variant || '', key: offerKey(r), recId: r.id,
-        unitPrice: (reg || U.num(r.price)) / pack.qty, base: pack.base };
+        unitPrice: (reg || U.num(r.price)) / pack.qty, base: pack.base, kind: status(r, now, opts.category).kind, source: r.source || null };
     }).filter(Boolean).sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
   }
 
@@ -414,6 +601,10 @@
   }
 
   var api = {
+    WEIGHT: WEIGHT, OFFICIAL_FRESH_DAYS: OFFICIAL_FRESH_DAYS, LOCAL_SELLER_TYPES: LOCAL_SELLER_TYPES, FEED_NAMES: FEED_NAMES,
+    dayOf: dayOf, dayText: dayText, checkedText: checkedText, sourceName: sourceName, isFeedSource: isFeedSource, isLocalSeller: isLocalSeller,
+    localLabel: localLabel, promoWeekdays: promoWeekdays, promoUpcoming: promoUpcoming, promoState: promoState, upcomingFrom: upcomingFrom, isUpcoming: isUpcoming,
+    nextPromoDay: nextPromoDay, weekdaysLabel: weekdaysLabel,
     staleDays: staleDays, promoDays: promoDays, dayLabel: dayLabel, conditionText: conditionText, promoActive: promoActive, promoEnd: promoEnd, promoMinPacks: promoMinPacks,
     effectivePackPrice: effectivePackPrice, regularPackPrice: regularPackPrice, packOf: packOf, unitPrices: unitPrices,
     status: status, claimStatus: claimStatus, offerKey: offerKey, toOffer: toOffer, latestOffers: latestOffers, comparableBase: comparableBase,

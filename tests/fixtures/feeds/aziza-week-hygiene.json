@@ -1,0 +1,5 @@
+{"items":[
+ {"id":8,"name":"Déodorant roll-on","sku":"90000008","marque":"FRESKA","price":4.5,"old_price":null,"decrochage":"0.5","plus":"50ML","category_name":"HYGIENE","oc_debut":"2026-12-23 00:00:00","oc_fin":"2026-12-29 00:00:00","promo":"","type":"simple"},
+ {"id":10,"name":"Lot de 2 dentifrices","sku":"90000010","marque":"DENTO","price":7.0,"old_price":null,"decrochage":"50","plus":"2 X 75ML","category_name":"HYGIENE","oc_debut":"2026-12-23 00:00:00","oc_fin":"2026-12-29 00:00:00","promo":"","type":"simple"},
+ {"id":5,"name":"Pâte à tartiner","sku":"90000005","marque":"NOCCIA","price":9.5,"old_price":null,"decrochage":null,"plus":"950 G","category_name":"PETIT DEJEUNER","oc_debut":"2026-12-23 00:00:00","oc_fin":"2026-12-29 00:00:00","promo":"superfriday","type":"simple","super_vendredi":1}
+],"paging":{"current_page":1,"per_page":17175,"total":3,"last_page":1}}

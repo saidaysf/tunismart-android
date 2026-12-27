@@ -13,10 +13,49 @@
   // As the engine's context (household, products, stock): cat rations and estimates match the Home screen.
   function ctxNow() { return A.stockContext(); }
 
-  function statusChip(st) {
+  /** A price's status: green for a price seen in the shop, on a receipt or published by the shop as current (official, verified
+      promotion); warn for website (indicative), old and community prices and estimates; plain for "entered" and "not active yet".
+      With the shop, a household price at a local shop says "Entered by you", in plain grey (never official-looking). */
+  function statusChip(st, seller) {
     if (!st) return '';
-    var cls = st.kind === 'verified' || st.kind === 'receipt' ? 'green' : (st.kind === 'historical' || st.kind === 'estimate') ? 'warn' : '';
-    return '<span class="chip ' + cls + '">' + esc(st.label) + '</span>';
+    var k = st.kind, P = TS.prices;
+    var local = !!(seller && P && P.isLocalSeller && P.isLocalSeller(seller) && (k === 'verified' || k === 'user'));
+    var cls = local ? '' : k === 'verified' || k === 'receipt' || k === 'official' ? 'green' : (k === 'historical' || k === 'estimate' || k === 'online') ? 'warn' : '';
+    var label = seller && TS.prices && TS.prices.localLabel ? TS.prices.localLabel(st, seller) : st.label;
+    return '<span class="chip ' + cls + '">' + esc(label) + '</span>';
+  }
+  /** Where the Plan's prices come from besides the household, for the honesty line under it: the shops whose prices read
+      online are used in this plan, or are read on this phone (a feed switched on, with prices); and whether Open Prices
+      community prices are. { shops: [names], community: bool } — empty without such prices. */
+  function liveFeeds(plan) {
+    var PF = TS.pricefeed, out = { shops: [], community: false }, seen = {}, srcs = [];
+    try { srcs = TS.sources && TS.sources.list ? TS.sources.list() || [] : []; } catch (e) { srcs = []; }
+    function add(r) {
+      if (!r || !r.feed || seen[r.feed] || (r.source !== 'official' && r.source !== 'online' && r.source !== 'community')) return;
+      seen[r.feed] = true;
+      if (r.source === 'community') { out.community = true; return; }
+      var s = srcs.filter(function (x) { return x && x.feed === r.feed; })[0];
+      out.shops.push(s && s.name ? s.name : sellerName(r.retailer || r.sellerId));
+    }
+    if (plan && plan.stops) plan.stops.forEach(function (st) { (st.lines || []).forEach(function (l) { add(l.offer && l.offer.rec); }); });
+    if (PF) S.all('prices').forEach(function (r) {
+      if (!r.feed || seen[r.feed]) return;
+      var on = false;
+      try { on = PF.enabled ? PF.enabled(r.feed) !== false : true; } catch (e) { on = false; }
+      if (on) add(r);
+    });
+    return out;
+  }
+  function liveFeedNames(plan) { return liveFeeds(plan).shops; }
+  function andList(xs) { return xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1]; }
+  /** The honesty line under the Plan (ui-smoke reads "no live shop catalogue" in it). */
+  function sourcesLine(plan, partner) {
+    var f = liveFeeds(plan), who = 'what you and ' + partner + ' recorded';
+    if (!f.shops.length && !f.community) return 'Prices come only from ' + who + ' — no live shop catalogue is connected.';
+    var from = [who];
+    if (f.shops.length) from.push('prices read online for ' + andList(f.shops));
+    if (f.community) from.push('Open Prices (shared by other shoppers, shown as old prices)');
+    return 'Prices come from ' + andList(from) + ' — no live shop catalogue is connected' + (f.shops.length ? ' for the other shops.' : '.');
   }
   function verdictChip(v) {
     if (!v) return '';
@@ -128,7 +167,23 @@
     UI.hydrate($('sharePeople'));
   }
 
-  function itemRow(it, ctx, inv) {
+  /** The exact choices picked for a list item in the Add Items suggestions (A.addChosen): its variant (variantOverride) and
+      pack size (packOverride {qty, unit}) — [{ what: 'variant'|'pack', text }]. The plan buys only those (E.overridesFor);
+      a size the plan leaves aside (the product's price limit is kept in another unit) is not shown as a restriction. */
+  function pickedChoices(it) {
+    var out = [];
+    if (!it) return out;
+    var v = it.variantOverride ? String(it.variantOverride).trim() : '';
+    if (v) out.push({ what: 'variant', text: v });
+    var po = it.packOverride;
+    if (po && U.num(po.qty, 0) > 0 && UNITS.canon(po.unit)) {
+      var b = UNITS.toBase(U.num(po.qty), po.unit);
+      var ov = E && E.overridesFor ? E.overridesFor(it, it.productId ? S.get('products', it.productId) : null) : null;
+      if (b.base !== 'pack' && b.qty > 0 && (!E || !E.overridesFor || (ov && ov.packMin !== undefined))) out.push({ what: 'pack', text: UNITS.fmtBase(b.qty, b.base) });
+    }
+    return out;
+  }
+  function itemRow(it, ctx, inv, snap) {
     var p = S.get('products', it.productId);
     var q = qtyParts(it.qty, it.unit);
     var sub = [];
@@ -136,7 +191,12 @@
       var dup = INV.duplicateCheck(p, inv, ctx);
       if (dup.level === 'plenty' || dup.level === 'some') sub.push('<span class="chip warn">At home: ' + esc(stockQty(dup.stock.qty, dup.stock.base, dup.estimated)) + '</span>'); // an estimate says so
     }
+    // A promotion that really saves on this item (track C: TS.promos, counted deals only), as the shop advertises it.
+    var tag = !it.done && snap ? TS.promos.tagFor(it, snap) : null;
+    if (tag) sub.push('<span class="chip deal-tag' + (tag.kind === 'deal' ? ' green' : '') + '">' + esc(tag.text) + '</span>');
     if (it.brandOverride) sub.push('<span class="chip">' + esc(it.brandOverride) + '</span>');
+    // (integration, track A1) the variant and pack size picked in the suggestions restrict the plan: shown, cleared in the item sheet
+    pickedChoices(it).forEach(function (c) { sub.push('<span class="chip">' + esc(c.text) + '</span>'); });
     if (it.note) sub.push(esc(it.note));
     if (it.done && it.doneBy && it.doneBy !== S.memberId()) { var who = (S.household().members || {})[it.doneBy]; if (who) sub.push('Got by ' + esc(who.name)); }
     return '<li class="item' + (it.done ? ' done' : '') + '" data-id="' + esc(it.id) + '">' + thumb(p) +
@@ -152,10 +212,10 @@
     var list = listId ? S.get('lists', listId) : null;
     $('listTitle').textContent = list ? list.name : 'My list';
     renderShare();
-    var ctx = ctxNow(), inv = S.all('inventory');
+    var ctx = ctxNow(), inv = S.all('inventory'), snap = listId && TS.promos && TS.promos.tagFor ? S.snapshot() : null;
     var items = listId ? A.itemsOf(listId).filter(function (i) { return !(i.purchased && Date.now() - (i.purchasedAt || 0) > HIDE_PURCHASED_MS); }) : [];
     var open = items.filter(function (i) { return !i.done; }), done = items.filter(function (i) { return i.done; });
-    var html = open.map(function (it) { return itemRow(it, ctx, inv); }).join('');
+    var html = open.map(function (it) { return itemRow(it, ctx, inv, snap); }).join('');
     if (done.length) {
       html += '<li class="done-head"><span>In the trolley · ' + done.length + '</span><button class="linkbtn" data-action="clear-bought">Clear</button></li>';
       html += done.map(function (it) { return itemRow(it, ctx, inv); }).join('');
@@ -222,6 +282,26 @@
   });
 
   // ======================= PLAN (cart) =======================
+  /** (integration, track B) The plan's extra trip compared with the usual one (home → usual shop → home), measured on the
+      map (plan.trip: the home and the shops' places are known): "+5.2 km by car, about 10 min more than your usual trip";
+      '' when trips are not measured on the map (the radial model, whose texts stay as they were). Straight lines × a road
+      factor: an estimate, said with "about". */
+  function tripLine(plan) {
+    var x = plan && plan.trip;
+    if (!x || !isFinite(U.num(x.extraKm, NaN))) return '';
+    var km = U.num(x.extraKm, 0);
+    if (km <= 0.05) return 'no extra distance compared with your usual trip';
+    var how = x.walking ? 'on foot' : x.mode === 'car' ? 'by car' : 'by ' + String(x.label || x.mode || 'car').toLowerCase();
+    return '+' + trimNum(U.round(km, 1)) + ' km ' + how + ', about ' + Math.max(1, Math.round(U.num(x.extraMinutes, 0))) + ' min more than your usual trip';
+  }
+  /** What one stop adds to the rest of the plan on the map (stop.detour, track B): "adds 1.2 km on foot (about 16 min)",
+      "adds 2.1 km (0.380 DT)"; '' when not measured on the map or when the stop is on the way. */
+  function detourText(d) {
+    if (!d || !isFinite(U.num(d.km, NaN)) || U.num(d.km, 0) <= 0.05) return '';
+    var t = 'adds ' + trimNum(U.round(U.num(d.km), 1)) + ' km';
+    if (d.walking) return t + ' on foot (about ' + Math.max(1, Math.round(U.num(d.minutes, 0))) + ' min)';
+    return t + ' (' + money(Math.max(0, U.num(d.cost, 0))) + ')';
+  }
   function lineMeta(l) {
     var o = l.offer, parts = [];
     if (o.loose) parts.push(UNITS.fmtBase(l.bought, o.pack.base));
@@ -241,7 +321,8 @@
   function promoChips(l) {
     var o = l.offer, flags = (l.promoVerdict && l.promoVerdict.flags) || [], out = [];
     var more = flags.filter(function (f) { return f.code === 'requires-extra'; })[0], cond = flags.filter(function (f) { return f.code === 'conditional'; })[0];
-    if (o.derived && o.derived !== 'not-qualified') out.push('promo ended — regular price');
+    // (integration, track A2b) a single-day or weekday offer on another day has not ended: "not valid today"
+    if (o.derived && o.derived !== 'not-qualified') out.push(o.promoState === 'not-today' ? 'promo not valid today — regular price' : 'promo ended — regular price');
     if (more && more.minPacks) out.push('Requires buying ' + more.minPacks);
     if (cond) { var c = cond.condition || 'a card or minimum spend'; out.push('Only with: ' + (c.length > 40 ? c.slice(0, 39) + '…' : c)); }
     if (o.ifQualified) out.push('card price not counted');
@@ -267,7 +348,8 @@
     var el = $('view-cart');
     var listId = A.activeListId();
     var list = listId ? S.get('lists', listId) : null;
-    var plan = listId ? E.planList(S.snapshot(), listId, { includeDone: true }) : null;
+    var snap = listId ? S.snapshot() : null;
+    var plan = listId ? E.planList(snap, listId, { includeDone: true }) : null;
     TS.views.lastPlan = plan;
     var hh = S.household();
     var head = '<header class="page-head"><div><h1>Shopping plan</h1><p>' + esc(list ? list.name : 'No list') + (plan ? ' · ' + plan.items.length + ' item' + (plan.items.length === 1 ? '' : 's') : '') + '</p></div>' +
@@ -280,6 +362,8 @@
     var stops = plan.stops.filter(function (s) { return s.lines.length; });
     var conv = plan.baseline ? sellerName(plan.baseline.sellerId) : null;
     var h = '<div class="section">';
+    // --- deals for this list (track C, TS.planx): nothing when no promotion concerns it
+    if (TS.planx && TS.planx.dealsHtml) h += TS.planx.dealsHtml(plan, snap);
     // --- summary. As in the list sent with Send: the total covers priced items only, '≈' when a line rests on an estimate,
     // an old price or a price worked out from a tag (or an item is only estimated), and the items with no price are counted.
     var unsure = plan.uncovered.length, noPrice = plan.unpriced.length, approx;
@@ -295,7 +379,9 @@
       var left = [], nOld = plan.savings.oldPriceItems || 0, nMix = (plan.savings.mixedItems || 0) + (plan.savings.unsizedItems || 0);
       if (nOld) left.push(nOld + ' item' + (nOld === 1 ? '' : 's') + ' with old or estimated prices');
       if (nMix) left.push(nMix + ' item' + (nMix === 1 ? '' : 's') + ' whose pack sizes can’t be compared');
-      if (plan.savings.net > 0.05) h += '<p class="small" style="margin:10px 0 0"><b>Saves ≈ ' + money(plan.savings.net) + '</b> compared with buying everything at ' + esc(conv) + ' (' + money(plan.savings.gross) + ' cheaper goods, ' + money(plan.savings.extraTransport) + ' extra travel). Estimate from ' + plan.savings.comparableItems + ' item' + (plan.savings.comparableItems === 1 ? '' : 's') + ' priced at both' + (left.length ? '; not counted: ' + left.join(' and ') : '') + '.</p>';
+      // On the map (track B, plan.trip) the extra distance and time are said too; on foot nothing is paid for travel.
+      var tl = tripLine(plan), onFootFree = plan.trip && plan.trip.walking && Math.abs(U.num(plan.savings.extraTransport, 0)) < 0.0005;
+      if (plan.savings.net > 0.05) h += '<p class="small" style="margin:10px 0 0"><b>Saves ≈ ' + money(plan.savings.net) + '</b> compared with buying everything at ' + esc(conv) + ' (' + money(plan.savings.gross) + ' cheaper goods, ' + (onFootFree ? 'no travel cost on foot' : money(plan.savings.extraTransport) + ' extra travel') + (tl ? '; ' + esc(tl) : '') + '). Estimate from ' + plan.savings.comparableItems + ' item' + (plan.savings.comparableItems === 1 ? '' : 's') + ' priced at both' + (left.length ? '; not counted: ' + left.join(' and ') : '') + '.</p>';
       else if (left.length) h += '<p class="small muted" style="margin:10px 0 0">No saving claimed against ' + esc(conv) + ': ' + left.join(' and ') + '.</p>';
     } else if (plan.baseline && stops.length === 1 && stops[0].sellerId === plan.baseline.sellerId) {
       // Only a claim when other shops' prices were actually compared for this list.
@@ -303,11 +389,14 @@
         : 'No prices from other shops for this list yet — add some to compare.') + '</p>';
     }
     var kinds = plan.confidence.kinds, kc = [];
-    [['verified', 'verified', 'green'], ['receipt', 'from receipts', 'green'], ['user', 'entered', ''], ['historical', 'old', 'warn'], ['estimate', 'estimates', 'warn']].forEach(function (k) {
+    [['verified', 'verified', 'green'], ['official', 'official', 'green'], ['receipt', 'from receipts', 'green'], ['user', 'entered', ''], ['online', 'online (indicative)', 'warn'],
+      ['historical', 'old', 'warn'], ['estimate', 'estimates', 'warn']].forEach(function (k) {
       if (kinds[k[0]]) kc.push('<span class="chip ' + k[2] + '">' + kinds[k[0]] + ' ' + k[1] + '</span>');
     });
     if (plan.unpriced.length) kc.push('<span class="chip red">' + plan.unpriced.length + ' without price</span>');
     if (kc.length) h += '<div class="chips" style="margin-top:10px">' + kc.join('') + '</div>';
+    // --- the ways to buy this list, compact (track C, TS.planx): nothing when there is no other shop to compare
+    if (TS.planx && TS.planx.scenariosHtml) h += TS.planx.scenariosHtml(plan, snap);
     h += '<details class="more"><summary>Payment &amp; budget</summary>' +
       '<div class="kv"><span>Pluxee usable here</span><b>' + money(plan.pluxee.suggested) + '</b></div>' +
       '<div class="kv"><span>Pluxee left this month</span><b>' + money(plan.pluxee.remaining) + '</b></div>' +
@@ -331,6 +420,13 @@
     stops.forEach(function (st, i) {
       var s = st.seller || {};
       var meta = [st.lines.length + ' item' + (st.lines.length === 1 ? '' : 's'), money(st.subtotal)];
+      // On the map (track B): what this stop adds to the trip, and on foot the weight to carry from it.
+      var dt = detourText(st.detour);
+      if (dt) meta.push(dt);
+      if (st.detour && st.detour.walking && TS.trip && TS.trip.heavyKg) {
+        var kg = TS.trip.heavyKg(st.lines);
+        if (kg >= U.num(TS.trip.HEAVY_KG, 5)) meta.push('heavy items: about ' + Math.round(kg) + ' kg to carry');
+      }
       if (st.netGain !== null && st.netGain > 0.05) meta.push('worth ' + money(st.netGain, 2) + ' after travel' + (st.oldLines ? ' (unconfirmed prices)' : ''));
       if (st.pluxeeEligible > 0) meta.push('Pluxee OK');
       h += '<div class="stop"><div class="stop-head"><span class="stop-num">' + (i + 1) + '</span><div><b>' + esc(s.name || 'Shop') + '</b><small>' + esc(meta.join(' · ')) + '</small></div></div>';
@@ -339,7 +435,7 @@
         h += '<div class="pline' + (it.done ? ' done' : '') + '"><button class="check" data-action="toggle-done" data-id="' + esc(l.itemId) + '" aria-label="' + (it.done ? 'Not in trolley' : 'In trolley') + ': ' + esc(l.name) + '">' + (it.done ? icon('check') : '') + '</button>' +
           '<button class="pinfo" data-action="open-item" data-id="' + esc(l.itemId) + '"><span class="pname">' + esc(l.name) + '</span><span class="pmeta">' + esc(lineMeta(l)) + '</span>' +
           // "size unknown": this price was compared with prices of another basis (packs of unknown size against kg/L…)
-          '<span class="chips">' + statusChip(l.status) + verdictChip(l.promoVerdict) + promoChips(l) + (l.sizeUnknown ? '<span class="chip warn">size unknown</span>' : '') + '</span></button><span class="pcost">' + money(l.cost) + '</span></div>';
+          '<span class="chips">' + statusChip(l.status, s) + verdictChip(l.promoVerdict) + promoChips(l) + (l.sizeUnknown ? '<span class="chip warn">size unknown</span>' : '') + '</span></button><span class="pcost">' + money(l.cost) + '</span></div>';
       });
       h += '</div>';
     });
@@ -364,7 +460,8 @@
       h += '</div>';
     });
     h += '<button class="btn primary full" data-action="finish-trip">' + icon('check') + 'Finish trip</button>';
-    h += '<p class="small muted" style="text-align:center">Prices come only from what you and ' + esc(hh.partnerLabel || 'your partner') + ' recorded — no live shop catalogue is connected.</p></div>';
+    // Stays true: it names the shops whose prices read online are in this plan or read on this phone (a feed on, with prices).
+    h += '<p class="small muted" style="text-align:center">' + esc(sourcesLine(plan, hh.partnerLabel || 'your partner')) + '</p></div>';
     el.innerHTML = head + h;
     UI.hydrate(el);
   }
@@ -420,7 +517,7 @@
         var cond = ((l.promoVerdict && l.promoVerdict.flags) || []).filter(function (f) { return f.code === 'conditional'; })[0];
         // Say how sure each price is: an estimate or an old price is never sent as the shop's current price. A card /
         // minimum-spend deal not confirmed keeps the label's regular price: that promotion has not ended.
-        var how = l.offer.derived && l.offer.derived !== 'not-qualified' ? 'regular price worked out from an ended promotion — check it'
+        var how = l.offer.derived && l.offer.derived !== 'not-qualified' ? (l.offer.promoState === 'not-today' ? 'regular price: its promotion is not valid today — check it' : 'regular price worked out from an ended promotion — check it')
           : l.offer.conditionAssumed ? 'no regular price recorded, so the card price is used'
           : !s.current ? String(s.label || 'price not confirmed').toLowerCase() : '';
         var deal = l.offer.ifQualified ? 'card price not counted' : cond ? 'only with ' + (cond.condition || 'a card or minimum spend') : '';
@@ -729,7 +826,9 @@
     }).filter(function (x) { return x.value > 0.0005; }).sort(function (a, b) { return b.value - a.value; });
     if (reasons.length) h += '<div style="margin-top:12px">' + bars(reasons) + '</div>';
     h += '<details class="more"><summary>How savings are counted</summary><p class="small muted" style="margin:0">Each bought item counts at most one saving, compared with the regular price at ' + esc(sellerName(hh.convenientSellerId)) +
-      '. <b>Measured</b> = you confirmed the price paid and the comparison price was seen in the shop or on a receipt. Everything else is <b>estimated</b> and shown separately — the two are never added together as a confirmed figure.</p></details></div>';
+      // (integration, D9 / track A2b) a current official price read online counts as a comparison price, like the shelf and receipts
+      '. <b>Measured</b> = you confirmed the price paid and the comparison price was ' + (TS.pricefeed ? 'seen in the shop, on a receipt or published by the shop as its current official price' : 'seen in the shop or on a receipt') +
+      '. Everything else is <b>estimated</b> and shown separately — the two are never added together as a confirmed figure.</p></details></div>';
     // categories and months: one tap away (progressive disclosure)
     var cats = Object.keys(sum.byCategory).map(function (k) { return { key: k, v: sum.byCategory[k] }; }).filter(function (x) { return x.v > 0; }).sort(function (a, b) { return b.v - a.v; });
     var catRows = cats.slice(0, 7).map(function (x) { return { label: CAT.category(x.key).label, value: x.v, valueLabel: money(x.v, 1), info: CAT.category(x.key).label + ' · ' + money(x.v) + ' · ' + Math.round(x.v / (sum.spent || 1) * 100) + '% of spending' }; });
@@ -790,7 +889,8 @@
 
   TS.views = {
     renderLists: renderLists, renderShare: renderShare, renderCart: renderCart, renderHome: renderHome, renderSavings: renderSavings,
-    bindAddBar: bindAddBar, statusChip: statusChip, verdictChip: verdictChip, lineMeta: lineMeta, tripsOf: tripsOf, sellerName: sellerName, monthName: monthName,
-    members: members, partnerInfo: partnerInfo, partnerPhoto: partnerPhoto, shownPhoto: shownPhoto, shareState: shareState, stockQty: stockQty, lastPlan: null
+    bindAddBar: bindAddBar, statusChip: statusChip, liveFeedNames: liveFeedNames, liveFeeds: liveFeeds, sourcesLine: sourcesLine, verdictChip: verdictChip, lineMeta: lineMeta, tripsOf: tripsOf, sellerName: sellerName, monthName: monthName,
+    members: members, partnerInfo: partnerInfo, partnerPhoto: partnerPhoto, shownPhoto: shownPhoto, shareState: shareState, stockQty: stockQty, lastPlan: null,
+    pickedChoices: pickedChoices, tripLine: tripLine
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

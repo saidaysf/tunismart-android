@@ -1,0 +1,4 @@
+{"items":[
+ {"id":11,"name":"Pot à lait","sku":"90000011","marque":"KUCHI","price":12.0,"old_price":null,"decrochage":null,"plus":"0,75L","category_name":"NON ALIMENTAIRE","oc_debut":"2026-12-23 00:00:00","oc_fin":"2026-12-29 00:00:00","promo":"","type":"simple"},
+ {"id":13,"name":"Serviettes de table","sku":"90000013","marque":"VELOURA","price":1.49,"old_price":null,"decrochage":null,"plus":"23X23","category_name":"NON ALIMENTAIRE","oc_debut":"2026-12-23 00:00:00","oc_fin":"2026-12-29 00:00:00","promo":"","type":"simple"}
+],"paging":{"current_page":1,"per_page":17175,"total":2,"last_page":1}}

@@ -1,1 +1,32 @@
-/* TuniSmart upgrade — owned by track C (empty until implemented). */
+/* TuniSmart upgrade — track C: "Deals for your list" and the ways to buy the list on the Plan, promo chips on list rows.
+   App variables only (light and dark); everything wraps so nothing overflows at 320 px. */
+.card.deals .deal-intro { margin: 2px 0 6px; }
+.deal { display: flex; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+/* (integration, C review nit 14) the card starts with its title row and intro, so the first deal follows the intro */
+.card.deals .deal-intro + .deal, details.more > .deal:first-of-type { border-top: 0; }
+.deal-rank { width: 22px; height: 22px; border-radius: 50%; background: var(--green-soft); color: var(--green-ink); display: grid; place-items: center; font-weight: 800; font-size: 11.5px; flex: none; margin-top: 1px; }
+.deal.dim .deal-rank { background: var(--surface2); color: var(--muted); }
+.deal-body { min-width: 0; flex: 1; }
+.deal-title { text-align: left; display: block; max-width: 100%; overflow-wrap: break-word; word-wrap: break-word; }
+.deal-title b { font-size: 13.5px; }
+.deal p { margin: 2px 0 0; font-size: 12px; color: var(--text2); overflow-wrap: break-word; word-wrap: break-word; }
+.deal.dim p, .deal p.muted { color: var(--muted); }
+.deal p .linkbtn { font-size: 12px; padding: 2px 0; }
+.deal .chips { margin-top: 4px; gap: 4px; }
+.deal .chip, .item-sub .chip.deal-tag { white-space: normal; max-width: 100%; overflow-wrap: break-word; word-wrap: break-word; }
+.deal-shop { border-radius: 12px; padding: 10px 12px; margin: 8px 0 0; font-size: 12.5px; line-height: 1.45; overflow-wrap: break-word; word-wrap: break-word; }
+.deal-shop b { display: block; font-size: 13.5px; margin-bottom: 2px; }
+.deal-shop .linkbtn { font-size: 12.5px; padding: 2px 0; }
+.deal-shop.good { background: var(--green-soft); color: var(--green-ink); }
+.deal-shop.bad { background: var(--danger-soft); color: var(--danger); }
+.deal-shop.walk { background: var(--surface2); color: var(--text2); border: 1px solid var(--line); }
+.deal-usual { margin: 8px 0 0; }
+
+.scn-mode { margin: 0 0 2px; }
+.scn { border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; margin-top: 8px; min-width: 0; }
+.scn.best { border: 2px solid var(--green); background: var(--green-soft); }
+.scn .row.between { align-items: flex-start; }
+.scn .row.between b { font-size: 13.5px; min-width: 0; overflow-wrap: break-word; word-wrap: break-word; }
+.scn-num { font-size: 12px; color: var(--text2); margin-top: 4px; line-height: 1.5; overflow-wrap: break-word; word-wrap: break-word; }
+.scn-num strong { color: var(--text); }
+.scn-why { margin: 10px 0 0; line-height: 1.45; overflow-wrap: break-word; word-wrap: break-word; }

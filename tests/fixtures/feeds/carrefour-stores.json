@@ -1,0 +1,5 @@
+{"data":{"ourStoresList":[
+ {"type":"Carrefour market","starting_hour":"08h00","closing_hour":"21h00","format":"Supermarché","working_hours":"Ouvert 7j/7","available_for_delivery":"0","governorate":"Tunis","longtitude":"10.1902","lattitude":"36.8103","available_for_VPC":"0","store_id":"0","ourstores_id":"501","vll_code":"","city":"Ville A","address":"Rue Exemple 12","post_code":"1000","store_name":"Carrefour Market Exemple"},
+ {"type":"Carrefour express","starting_hour":"07h00","closing_hour":"23h00","format":"Magasin de proximité","working_hours":"Ouvert 7j/7","governorate":"Sousse","longtitude":"10.6","lattitude":"35.8","store_id":"-1","ourstores_id":"502","city":"Ville C","address":"Avenue Exemple","post_code":"4000","store_name":"Carrefour Express Exemple"},
+ {"type":"Carrefour","starting_hour":"08h00","closing_hour":"22h00","format":"Hypermarché","working_hours":"Ouvert 7j/7","governorate":"?","longtitude":"0","lattitude":"0","ourstores_id":"503","city":"","address":"","post_code":"","store_name":"Sans position"}
+]}}

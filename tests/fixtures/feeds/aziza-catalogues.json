@@ -1,0 +1,5 @@
+{"items":[
+ {"id":7001,"name":"Mercredi prochain","sku":"mercredi-prochain","price":0,"marque":null,"oc_debut":"2026-12-23 00:00:00","oc_fin":"2026-12-29 00:00:00","url_pdf":"https://example.invalid/catalogue.pdf","category_ids":"622,695"},
+ {"id":7000,"name":"Promo de la semaine","sku":"promo-semaine","price":0,"marque":null,"oc_debut":"2026-12-16 00:00:00","oc_fin":"2026-12-22 00:00:00","url_pdf":null,"category_ids":"622,695"},
+ {"id":7002,"name":"Ne ratez aucune promos","sku":"ne-ratez","price":0,"marque":null,"oc_debut":"2026-12-30 00:00:00","oc_fin":"2027-01-05 00:00:00","url_pdf":null,"category_ids":"622,695"}
+],"paging":{"current_page":1,"per_page":17175,"total":3,"last_page":1}}

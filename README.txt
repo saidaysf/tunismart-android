@@ -3,7 +3,10 @@ TuniSmart — household shopping & savings (Android)
 
 A shared shopping list for two adults and two cats that learns where each product is cheapest, plans
 the cheapest realistic trip (including travel), tracks the 750 DT monthly budget, stock at home,
-meals and savings. Everything works offline on the phone; live sharing between both phones is optional.
+meals and savings. Where a shop publishes its prices online (Aziza's weekly catalogue; MG's website,
+in the Android app), the app reads them and says where each price comes from and how far it can be
+trusted. Everything works offline on the phone; online prices and live sharing between both phones are
+optional.
 
 
 1. BUILD AND INSTALL THE APK (no Android Studio needed)
@@ -49,25 +52,86 @@ Lists (the main screen)
   Arabic digits are understood. Duplicates are merged; items already at home are flagged.
   A brand you have already recorded can be typed with the item ("lait Délice"): it goes on the
   existing product, with that brand for this purchase, instead of creating a new product.
+- Suggestions appear under the field while you type: your own products and history first, then
+  "Shops & catalogues" — articles from the shops' catalogues read online (name, brand, size, unit
+  price, price, shop and the price's status) and Open Food Facts products (names, sizes and photos,
+  never prices). Tap one to add exactly that article, with its brand and size; its prices are then
+  checked at once and a message says what was found ("See" opens the item). The last row adds the
+  text as typed; Enter still adds every line.
 - (+)/(−) change the quantity. Tap an item for its photo, prices, preferences and stock.
+- The item's "Prices and sources": one row per shop with the price, the price per kg/L, its status
+  and date (official price, website price, community price, your own, not active yet, old price) and
+  a link to the shop's page when it was read online. A shop with no price online says why, and no
+  price is made up for it. "Check prices now" asks every source again, "Add a price you saw" records
+  a shelf price, "Watch promotions" shows this product's promotions on the Plan even when it is not
+  on the list.
 - ‹ switches lists, the clock shows past trips, the sliders open list options and settings,
   + next to "Share with Hubby" opens sharing.
 Plan (cart icon)
+- "Deals for your list" comes first: current promotions on what you need, ranked by the money they
+  save, each checked against your own prices. Fake "was" prices, multi-buys beyond your need and
+  promotions that have not started are listed with the reason but not counted. For each shop it says
+  whether the trip pays: "5.100 DT saved − 0.501 DT fuel = 4.599 DT net: worth the trip", or "Saves
+  1.600 DT but the extra fuel costs 10.668 DT: not worth the trip". "Choose the branch" picks the
+  branch the trip is measured to.
 - The cheapest realistic way to buy the list: which shop for which item, travel cost, and the saving
   compared with buying everything at your usual shop (Carrefour). An extra shop is only added when it
-  saves at least the amount set in trip settings (default 3 DT) after travel.
+  saves at least the amount set in Trip settings (0.50, 1 or 3 DT; new households start at 1 DT)
+  after travel.
+- "Ways to buy this list" (in the summary) compares whole baskets with the same items: everything at
+  the usual shop, the usual shop plus the best other one, the usual shop plus the shops with useful
+  deals, everything at one other shop. Each shows its total, saving, extra km, fuel and net; one is
+  marked best, with the reason. Totals that include estimates are marked ≈.
 - Tick items while shopping, then "Finish trip": correct the amounts from the receipt. This records
   spending, Pluxee/card/cash, receipt prices, stock at home and savings.
+- Trip settings (Plan → route icon): On foot, By car, Taxi or Louage / bus. By car, the fuel cost per
+  km is your car's L/100 km × the fuel price (the official price, 2.525 DT/L unleaded since 24 Nov
+  2022, is filled in with its date; edit it if you pay another). On foot nothing is charged, but a
+  walk that adds more than 3 km is avoided. Only the detour compared with your usual trip is counted.
+Shops, branches and the map
+- Put your home on the map once (Trip settings → "Set home", or a shop's "Branch / location"): tap
+  the map, or "Use my location". Distances are straight lines from the home (a trip counts about 30%
+  more by road).
+- A chain shop's sheet → "Branch / location" lists its branches by distance, with opening hours when
+  known. The nearest one is used until you choose another ("Use"); ★ keeps favourites; "Maps" opens
+  the branch in the phone's maps app. Tap the map where a missing shop is to add it.
+- The branches come from the shops' own store lists (Aziza; MG and Carrefour in the Android app),
+  from the copy of OpenStreetMap saved in the app, and from your own pins. "Find shops near home"
+  looks online for newer shops (see Privacy).
+Settings → Online prices
+- One switch per source, on this phone: Aziza, MG and Open Prices can each be turned off. The card
+  says what each shop gives (prices, flyers or nothing) and why; "How TuniSmart decides" names the
+  shops whose prices are read online.
 Home — stock by place (pantry, fridge, freezer, cleaning, household, personal care, cats), items to use
 soon, things running low, a weekly meal plan built from what you have and what is in season, cat costs.
 Savings — money left this month, weekly/daily averages, projection, Pluxee, spending by category, month
 by month, price changes and trips.
 
 Prices — honest by design
-- Every price shows where it came from (seen on the shelf, receipt, memory, estimate) and how old it
-  is. Old prices are flagged, never presented as current. Nothing is invented and there is no live
-  connection to any shop's catalogue. Online search links open the browser; record what you find
+- Every price shows where it came from (seen on the shelf, receipt, memory, estimate, or read online)
+  and how old it is. Old prices are flagged, never presented as current; an estimate never reads as
+  a verified price. Nothing is invented. Online search links open the browser; record what you find
   there as "Estimate" unless you saw it in the shop.
+- Where the prices come from, and how far to trust them:
+    Aziza            official retailer data: the weekly catalogue (about 400 products, the same in
+                     every store) read from Aziza's own website, with its dates. "Official price" or
+                     "Verified promotion" only while those dates are valid; next week's prices read
+                     "Not active yet" and count for nothing; afterwards "Old price".
+    MG               indicative website prices (MG says "for information only"), read in the Android
+                     app only: "Website price · indicative", never verified; old after 60 days
+                     (21 for fresh food). Promotions are only in MG's catalogue pictures.
+    Open Prices      community data: prices shoppers shared (Open Food Facts' Open Prices), found by
+                     barcode, with their own date and shop. Always shown as "Community price" with
+                     that date, never as a current or verified price; kept only for your shops and
+                     left out when far from your other prices.
+    Open Food Facts  product search only (names, brands, sizes, photos): no prices.
+    Carrefour        store list and flyers only. Its terms forbid systematic extraction, so product
+                     prices are left off (pending the household's decision): add the prices you see.
+    Monoprix, Géant, Ben Yaghlane
+                     not available online: Monoprix's website blocks automated reading, Géant's
+                     terms forbid it, Ben Yaghlane's three online shops differ from store to store.
+                     The app says so and uses only the prices you add.
+    Local shops      souk, butcher, greengrocer, attar…: only the prices you enter by hand.
 - Promotions are checked against your own price history: inflated "was" prices, multi-buys that force
   extra purchases, bigger packs that cost more per kg, and conditional offers are called out.
 - Preferences per product (preferred / accepted / excluded brands, quality, shops, ingredients, pack
@@ -118,31 +182,96 @@ to a private storage bucket that only household members can read.
 4. PRIVACY
 ----------
 Data stays on the phone unless live sharing is set up (then: your own Supabase project, protected per
-household by row-level security). Photo search sends the product name/brand to Open Food Facts.
-No analytics, no ads, no other servers.
+household by row-level security). No analytics, no ads, no account anywhere else. The requests for
+prices and store lists carry no cookies; the Android app reads MG and Carrefour under its own name
+(TuniSmart/2.0, household shopping list), never pretending to be a browser. Each outside service and
+exactly what it receives:
+  search.openfoodfacts.org     what you type in "Add Items" (3 letters or more, after a short pause,
+                               limited to products sold in Tunisia); the product name and brand for
+                               photo search (automatic for list items without a photo, and "Find")
+  world.openfoodfacts.org      a barcode you type or scan
+  images.openfoodfacts.org     requests for the product pictures shown
+  btoc.azizacdn.com            requests for Aziza's weekly catalogue, the same for everyone (its list
+                               at most every 6 hours, its articles once per catalogue; looked at when
+                               the app starts, comes back to the screen or back online), for the
+                               details of the articles matched to your products (by Aziza's article
+                               code) and for Aziza's store list; its article pictures (and
+                               int01.azizacdn.com's) when shown
+  mg.tn (Android app only)     a product's name as search words, when you add, pick or check a
+                               product; the request for MG's store list; MG's article pictures
+  www.carrefour.tn (Android)   requests for its current flyers and its store list; no product names
+  prices.openfoodfacts.org     a product's barcode (when one is known), when you add, pick or check a
+                               product
+  tile.openstreetmap.org       the map tiles of the area shown, only when a map is open
+  overpass-api.de              your home's area (its position rounded to about 1 km), only when you
+                               tap "Find shops near home"; otherwise the shops come from the copy of
+                               OpenStreetMap saved in the app and nothing is sent
+Nothing else is sent to them: not your list as such, your prices, your spending or who you are.
+Reading prices from Aziza, MG and Open Prices can each be turned off in Settings → Online prices (a
+shop's store list is still read when you open its branch list).
+Location: the phone's location is read only when you tap "Use my location" (Android may ask whether
+to allow approximate or precise location). The home is saved on the phone, rounded to about 10 m; it
+leaves the phone only as stated above (rounded to about 1 km, on that tap), in backups you save, and
+— with live sharing — in your household's own Supabase project. Links ("Open ↗", flyers, "Maps")
+open in your browser or maps app, which then receives the address or the branch's position.
 
 
-5. FOR DEVELOPERS
+5. CREDITS AND LICENCES
+-----------------------
+- OpenStreetMap: shop data © OpenStreetMap contributors, Open Database License (ODbL) 1.0. The app
+  ships a copy of the food shops and markets of Tunisia mapped in OpenStreetMap (bundled extract of
+  27 Dec 2026, app/src/main/assets/data/osm-shops-tn.json, made with tools/osm-extract.js); shops
+  found by "Find shops near home" come from the same database.
+- Map tiles © OpenStreetMap (tile.openstreetmap.org, under its tile usage policy).
+- Open Food Facts (product names, brands, sizes) and Open Prices (community prices): Open Database
+  License (ODbL); product photos under CC BY-SA.
+- Leaflet 1.9.4 (the map), BSD-2-Clause: app/src/main/assets/vendor/leaflet/LICENSE.
+- Nunito Sans (SIL Open Font License 1.1) and the CC0 banner photo: see section 2.
+
+
+6. FOR DEVELOPERS
 -----------------
 app/src/main/assets/          the web app (no build step, no dependencies)
   js/engine/                  pure decision engine: units, parsing, prices & promotions, preferences,
-                              inventory, basket optimiser, bulk, meals, budget (testable in Node)
-  js/data/  js/app/           IndexedDB store, seed data, household actions, photos
+                              inventory, basket optimiser, bulk, meals, budget, search and synonyms,
+                              article matching, deals (promos.js), whole baskets (scenarios.js),
+                              trips (trip.js) (testable in Node)
+  js/data/  js/app/           IndexedDB store, seed data, sources of prices, household actions,
+                              photos, suggestions, online price feeds (net.js, pricefeed.js,
+                              feeds/aziza, mg, carrefour, openprices), branches and places, location
   js/sync/                    Supabase sync (REST + realtime websocket, no SDK)
-  js/ui/                      screens and sheets
+  js/ui/                      screens and sheets, suggestions, map, branch picker, deals and ways
+  data/osm-shops-tn.json      the copy of OpenStreetMap shops (tools/osm-extract.js turns an Overpass
+                              answer of tools/osm-shops-tn.overpassql into it)
+  vendor/leaflet/             Leaflet 1.9.4, loaded the first time a map is shown
 app/src/main/java/…/MainActivity.java   WebView host: secure asset origin, camera/upload, insets,
                               back button, share, backup export, one-time migration (assets/migrate.html)
 supabase/schema.sql           tables, row-level security, invite codes, merge function, storage policies
 legacy/index-v1.html          the first version, kept for reference (not bundled)
 
-Tests (Node 18+, run from the project folder; the two browser tests need Playwright with Chromium)
-  node --test                                  every tests/*.test.js file, no browser: engine calculations,
-                                               prices and promotions, preferences and the shop plan, stock,
-                                               meals and cats, budget and savings, backup and photo sync
-  node tools/serve.js 18765                    static server for the screen test, then:
-  BASE=http://127.0.0.1:18765/ PW_DIR=<folder with node_modules/playwright> node tests/ui-smoke.js <screenshot folder>
-                                               every screen, button and form at 360 and 320 px, light and dark,
-                                               restart persistence, offline
+Tests (Node 18+, run from the project folder; the browser tests need Playwright with Chromium)
+  node --test --test-concurrency=1             every tests/*.test.js file, no browser and no network:
+                                               engine calculations, prices and promotions, preferences and
+                                               the shop plan, stock, meals and cats, budget and savings,
+                                               backup and photo sync, suggestions, price feeds (synthetic
+                                               answers in tests/fixtures/feeds), deals, trips and branches
+  ES5 check                                    the assets are plain ES5 scripts for older WebViews: run
+                                               es5-check.js (a review tool kept outside this repository) on
+                                               app/src/main/assets; it must report 0 with ES5 syntax errors
+                                               (no let/const, arrow functions, classes, template literals,
+                                               destructuring, default parameters, spread; no includes,
+                                               Object.values/entries, padStart, Promise finally, flat)
+  node tools/serve.js 18765                    static server for the browser checks, then:
+  BASE=http://127.0.0.1:18765/ PW_DIR=<folder with node_modules/playwright> node tests/ui-all.js <screenshot folder>
+                                               runs ui-smoke.js and the five feature checks (ui-A1 suggestions,
+                                               ui-A2a price feeds, ui-A2b prices and sources, ui-B branches,
+                                               map and trips, ui-C deals and ways), one browser at a time,
+                                               and prints one total. Each can also run alone (same BASE and
+                                               PW_DIR; ONLY=smoke,B runs only those). Fully offline: every outside
+                                               host gets a synthetic answer (tests/fixtures/ui-mocks.js) and
+                                               any other request fails the run with its address.
+  ui-smoke.js alone                            every screen, button and form at 360 and 320 px, light and dark,
+                                               restart persistence, offline, and the new features end to end
   PW_DIR=<folder with node_modules/playwright> node tests/sync-two-phones.js
                                                two phones live-syncing through a local Supabase mock
                                                (tools/mock-supabase.js, started and stopped by the test on port

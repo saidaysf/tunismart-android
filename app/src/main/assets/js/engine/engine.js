@@ -41,9 +41,25 @@
     return P.latestOffers(pricesByProduct(s)[product.id] || [], now, product.category);
   }
 
-  /** A brand typed for one purchase allows that brand only; the product keeps its mode, variant and quality rules. */
-  function overridesFor(item) {
-    return item && item.brandOverride ? { exactBrand: item.brandOverride } : null;
+  /** One-off choices of a list item, as prefOf overrides; the product keeps its mode, quality and other rules.
+      - brandOverride (typed or picked for this purchase): that brand only (exactBrand).
+      - variantOverride (a variant picked in the Add Items suggestions): that variant (offers without one are not used).
+      - packOverride {qty, unit} (a pack size picked): sizes within 10 % of it (packMin/packMax, limitBase = its unit) —
+        unless the product's own max price is kept in another unit (or in an unsaid one): it would then be read per the
+        picked unit, so the size is left to the plan. product (optional) is the item's product. */
+  function overridesFor(item, product) {
+    if (!item) return null;
+    var out = null;
+    function set(k, v) { (out = out || {})[k] = v; }
+    if (item.brandOverride) set('exactBrand', item.brandOverride);
+    if (item.variantOverride) set('variant', item.variantOverride);
+    var po = item.packOverride;
+    if (po && U.num(po.qty, 0) > 0 && UNITS.canon(po.unit)) {
+      var b = UNITS.toBase(po.qty, po.unit), pref = (product && product.pref) || {};
+      var clash = U.num(pref.maxUnitPrice, 0) > 0 && pref.limitBase !== b.base;
+      if (b.qty > 0 && b.base !== 'pack' && !clash) { set('packMin', U.round(b.qty * 0.9, 4)); set('packMax', U.round(b.qty * 1.1, 4)); set('limitBase', b.base); }
+    }
+    return out;
   }
 
   /** Find an existing product for a typed name (exact name or alias match). */
@@ -102,7 +118,7 @@
     var rows = items.map(function (it) {
       var product = products[it.productId] || { id: null, name: it.name, category: CAT.classify(it.name).category };
       var offersAll = offersFor(s, product, now);
-      var ov = overridesFor(it);
+      var ov = overridesFor(it, product);
       // Offers are ranked in the unit of this item's need and as the plan can buy them (shops hidden from plans, old prices);
       // brands already bought for the product count as vetted.
       var prefOpts = { need: OPT.needOf(it, product, offersAll), bought: bought[product.id] || [], sellersById: sellersById };
@@ -228,7 +244,9 @@
           // The bigger pack's shop may not be a stop yet: its extra travel comes off the saving, and an extra stop must
           // earn the household's "min DT per extra shop", as in the plan itself.
           var visited = plan.stops.filter(function (st) { return st.lines.length; }).map(function (st) { return st.sellerId; });
-          var travel = visited.indexOf(opp.sellerId) !== -1 ? 0 : Math.max(0, OPT.transportCost(visited.concat([opp.sellerId]), sellersById, hh.transport).cost - OPT.transportCost(visited, sellersById, hh.transport).cost);
+          // (integration, track B) The plan's travel model: the route on the map when the home and the usual shop are on it.
+          var tc = OPT.travelCost ? function (x) { return OPT.travelCost(x, sellersById, hh.transport, cid).cost; } : function (x) { return OPT.transportCost(x, sellersById, hh.transport).cost; };
+          var travel = visited.indexOf(opp.sellerId) !== -1 ? 0 : Math.max(0, tc(visited.concat([opp.sellerId])) - tc(visited));
           // The month's figures are the same for every row: computed once per plan.
           var month1 = ctx.month1 || (ctx.month1 = BUD.monthSummary({ now: now, household: hh, purchases: alive(s.purchases), events: alive(s.events), inventory: inventory, stock: false }));
           var regTrend = P.priceTrend(recs0, now, { key: line.offer.key });
@@ -382,7 +400,7 @@
     if (!product) return null;
     var sellersById = byId(s.sellers);
     var offers = offersFor(s, product, now);
-    var ov = overridesFor(item);
+    var ov = overridesFor(item, product);
     var need = item ? OPT.needOf(item, product, offers) : null;
     // Same ranking as the plan: in the unit of the item's need, brands already bought for the product count as vetted, and
     // a price the plan cannot use (older than 6 months, at a shop hidden from plans) is not the best while another is.
@@ -609,7 +627,7 @@
   }
 
   var api = {
-    alive: alive, byId: byId, pricesByProduct: pricesByProduct, convenientId: convenientId, offersFor: offersFor, matchProduct: matchProduct,
+    alive: alive, byId: byId, pricesByProduct: pricesByProduct, convenientId: convenientId, offersFor: offersFor, matchProduct: matchProduct, overridesFor: overridesFor,
     priceOfProduct: priceOfProduct, checkAdd: checkAdd, planList: planList, productInsight: productInsight, homeInsights: homeInsights,
     mealPlan: mealPlan, mealNeeds: mealNeeds, catCosts: catCosts, budgetSummary: budgetSummary
   };

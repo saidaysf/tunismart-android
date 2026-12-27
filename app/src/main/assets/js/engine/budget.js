@@ -65,10 +65,13 @@
     if (!(amount > 0.0005)) return null;
     var reason = line.promo ? 'promotion' : line.bulk ? 'bulk' : line.substituted ? 'substitution' : line.sellerId !== baselineId ? 'cheaper-shop' : null;
     if (!reason) return null;
-    // Measured needs a confirmed price paid and a current reference seen in the shop or on a receipt. A reference that does
-    // not come straight from its latest record (offer.derived: a promotion that ended, a tag's "was" price, an older
-    // record, a card price not confirmed) was not seen as it is now: the saving stays an estimate.
-    var refMeasured = !!(ref && !ref.derived && ref.status && ref.status.current !== false && (ref.status.kind === 'verified' || ref.status.kind === 'receipt'));
+    // Measured needs a confirmed price paid and a current reference seen in the shop, on a receipt or — design D9 — published by
+    // the shop itself as its current official price (not an indicative one). A reference that does not come straight from its
+    // latest record (offer.derived: a promotion that ended, a tag's "was" price, an older record, a card price not confirmed)
+    // was not seen as it is now: the saving stays an estimate.
+    var refKind = ref && ref.status ? ref.status.kind : null;
+    var refOfficial = refKind === 'official' && !(ref.rec && ref.rec.indicative);
+    var refMeasured = !!(ref && !ref.derived && ref.status && ref.status.current !== false && (refKind === 'verified' || refKind === 'receipt' || refOfficial));
     return { amount: U.round(amount, 3), kind: line.priceConfirmed && refMeasured && !unsized ? 'measured' : 'estimated', reason: reason, refUnitPrice: refUnit, refSellerId: baselineId };
   }
 
@@ -231,8 +234,10 @@
     sellersById = sellersById || {};
     var ids = (sellerIds || []).filter(function (id, i, a) { return id && a.indexOf(id) === i; });
     if (!ids.length || !OPT) return { cost: 0, extra: 0 };
-    var cost = OPT.transportCost(ids, sellersById, transport).cost;
-    var base = convenientId && sellersById[convenientId] ? OPT.transportCost([convenientId], sellersById, transport).cost : null;
+    // (integration, track B) The plan's model: the route on the map when the home and the usual shop's place are known.
+    var travel = OPT.travelCost ? function (x) { return OPT.travelCost(x, sellersById, transport, convenientId); } : function (x) { return OPT.transportCost(x, sellersById, transport); };
+    var cost = travel(ids).cost;
+    var base = convenientId && sellersById[convenientId] ? travel([convenientId]).cost : null;
     return { cost: cost, extra: base === null ? 0 : Math.max(0, cost - base) };
   }
 

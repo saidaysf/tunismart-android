@@ -135,7 +135,112 @@
       });
       // This phone added them: look for a picture (once per name/brand/variant; queued, one search at a time).
       if (TS.images && TS.images.autoSuggest) results.forEach(function (r) { if (!r.merged) TS.images.autoSuggest(r.product); });
+      // (integration) ... and its prices and promotions online (track A2a; design D10 "item added"), quietly: one check per
+      // product newly on the list, queued one after the other; what is found shows in its sheet, on the Plan and in the deals.
+      var PF = TS.pricefeed;
+      if (PF && typeof PF.checkProduct === 'function') results.forEach(function (r) {
+        if (r.merged || !r.product) return;
+        try { PF.checkProduct(r.product.id, { reason: 'added' }, function () { /* a check that fails (null) says nothing here */ }); } catch (e) { /* never blocks adding */ }
+      });
       return results;
+    },
+    /** Add one product picked in the Add Items suggestions (TS.suggest), with the rules of addFromText for one line:
+        merged with the same product already on the list (the quantity typed is added; a brand chosen for the item before
+        is never replaced), the household's usual quantity when none was typed, the stock at home reported.
+        choice: a TS.search or TS.catsearch row { kind, productId?, name, brand, variant, packQty, packUnit, loose, feed,
+        sku, barcode, image, imageLarge }. A catalogue or Open Food Facts product the household does not have becomes a
+        product (with its brand and pack size); its Open Food Facts photo is attached as a suggestion. The item keeps the
+        brand picked (brandOverride), the variant (variantOverride: rows of the household's own prices only), the pack
+        size (packOverride; a count typed with a picked 1 L pack is that many litres) and where it was picked (pickedFrom).
+        opts.row: the typed line parsed (TS.parse.parseLine: qty, unit, explicitQty). When TS.pricefeed is present, its
+        checkProduct runs for the product (result.checking = true) and opts.onChecked(summary, result) gets its summary.
+        Returns { item, product, merged, created, stock, brand, choice, checking } or null without a name. */
+    addChosen: function (listId, choice, opts) {
+      opts = opts || {};
+      choice = choice || {};
+      var row = opts.row || { qty: 1, unit: null, explicitQty: false };
+      var SR = TS.search, kind = choice.kind || 'product';
+      var product = choice.productId ? S.get('products', choice.productId) : null, created = false, typedBrand = '';
+      // A pack size picked: a measured or counted size (not "1 pack", not loose goods), and not the product row itself
+      // (that one is the product as the household buys it).
+      var pack = null;
+      if (kind !== 'product' && kind !== 'history' && !choice.loose && U.num(choice.packQty, 0) > 0 && UNITS.canon(choice.packUnit)) {
+        var pb = UNITS.toBase(choice.packQty, choice.packUnit);
+        if (pb.base !== 'pack' && pb.qty > 0) pack = { qty: U.round(Number(choice.packQty), 4), unit: UNITS.canon(choice.packUnit), base: pb.base, baseQty: pb.qty };
+      }
+      if ((!product || product.deleted) && (kind === 'catalogue' || kind === 'off')) {
+        // An article the household already has a price for (the same shop code, or the same barcode) is that product:
+        // picking it again under the shop's own name must not make a second product (product = the household's need).
+        var sku = choice.sku ? String(choice.sku) : '', code = choice.barcode ? String(choice.barcode) : '';
+        S.all('prices').some(function (r) {
+          var same = (sku && choice.feed && choice.feed !== 'off' && r.feed === choice.feed && String(r.sku || '') === sku) || (code && String(r.barcode || '') === code);
+          var owner = same ? S.get('products', r.productId) : null;
+          if (owner) product = owner;
+          return !!owner;
+        });
+      }
+      if (!product || product.deleted) {
+        var name = (SR && SR.cleanName ? SR.cleanName(choice.name, choice.brand) : '') || String(choice.name || '').trim();
+        if (!name) return null;
+        var extra = {};
+        if (choice.brand && String(choice.brand).trim()) extra.brand = String(choice.brand).trim();
+        if (pack) { extra.packQty = pack.qty; extra.packUnit = pack.unit; }
+        var ep = A.ensureProduct(name, extra);
+        product = ep.product; created = ep.created; typedBrand = ep.brand || '';
+      }
+      var brand = String(choice.brand || typedBrand || '').trim();
+      var variant = kind === 'variant' ? String(choice.variant || '').trim() : '';
+      var picked = choice.feed || choice.sku ? { feed: choice.feed || null, sku: choice.sku || null } : null;
+      var unit = row.unit || (row.explicitQty ? 'unit' : (CAT.category(product.category).unit || 'unit'));
+      if (!row.unit && product.lastUnit) unit = row.explicitQty && UNITS.canon(product.lastUnit) === 'kg' ? 'unit' : product.lastUnit;
+      var check = E.checkAdd(S.snapshot(), product, listId, new Date());
+      var res;
+      if (check.onList) {
+        var on = check.onList, upd = { qty: U.round(U.num(on.qty, 0) + (row.explicitQty ? row.qty : 0), 3) || on.qty };
+        if (brand && !on.brandOverride) upd.brandOverride = brand;
+        // The variant and size picked join the item only when it has none and its brand (if any) is the one picked.
+        var sameBrand = !on.brandOverride || !brand || U.key(on.brandOverride) === U.key(brand);
+        if (sameBrand && !on.variantOverride && !on.packOverride) {
+          if (variant) upd.variantOverride = variant;
+          if (pack) upd.packOverride = { qty: pack.qty, unit: pack.unit };
+          if (picked && (variant || pack || brand)) upd.pickedFrom = picked;
+        }
+        res = { item: S.patch('listItems', on.id, upd), product: product, merged: true, stock: check.stock, brand: brand };
+      } else {
+        // Typed without a quantity or unit: the household's usual quantity for this product (Preferences), if it set one.
+        var usual = !row.explicitQty && !row.unit ? TS.prefs.defaultQty(product) : null;
+        var qty = usual ? usual.qty : row.qty, u = usual ? usual.unit : unit;
+        if (pack && (pack.base === 'kg' || pack.base === 'l')) {
+          // The plan buys the size picked: a count is that many packs, nothing typed is one pack.
+          var b = UNITS.toBase(qty, u);
+          if (b.base === 'unit' || b.base === 'pack') { qty = U.round(U.num(qty, 1) * pack.qty, 3); u = pack.unit; }
+          else if (!row.explicitQty && !usual && b.base === pack.base) { qty = pack.qty; u = pack.unit; }
+        }
+        var fields = { listId: listId, productId: product.id, name: product.name, qty: qty, unit: u, done: false, position: A.itemsOf(listId).length, addedBy: S.memberId(), createdAt: Date.now() };
+        if (brand) fields.brandOverride = brand;
+        if (variant) fields.variantOverride = variant;
+        if (pack) fields.packOverride = { qty: pack.qty, unit: pack.unit };
+        if (picked) fields.pickedFrom = picked;
+        res = { item: S.put('listItems', fields), product: product, created: created, stock: check.stock, brand: brand };
+      }
+      res.choice = choice;
+      res.checking = false;
+      var IMG = TS.images, image = choice.imageLarge || choice.image;
+      if (kind === 'off' && image && !product.imageId && IMG && IMG.attachRemote && (!IMG.online || IMG.online())) {
+        // The Open Food Facts photo of the product picked, as a suggestion (dashed) the household can confirm or change.
+        IMG.attachRemote(product.id, { image: image, code: choice.barcode || choice.sku || '', name: choice.name || '', brands: brand ? [brand] : [],
+          match: { label: 'Picked from Open Food Facts', score: null } }, false).catch(function () { return null; });
+      } else if (!res.merged && IMG && IMG.autoSuggest) IMG.autoSuggest(product);
+      var PF = TS.pricefeed;
+      if (PF && typeof PF.checkProduct === 'function') {
+        res.checking = true;
+        var why = { reason: 'picked' };
+        if (picked) why.pick = { feed: picked.feed, sku: picked.sku, barcode: choice.barcode || null };
+        try {
+          PF.checkProduct(product.id, why, function (summary) { if (typeof opts.onChecked === 'function') opts.onChecked(summary, res); });
+        } catch (e) { res.checking = false; }
+      }
+      return res;
     },
     stepQty: function (itemId, dir) {
       var it = S.get('listItems', itemId);

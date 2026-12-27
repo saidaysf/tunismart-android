@@ -105,7 +105,8 @@
       id: 'main', name: 'Our home', budget: { monthly: 750, baseline: 750 }, adults: 2,
       pets: { cats: 2, dryGramsPerCatPerDay: null, wetGramsPerCatPerDay: null, litterKgPerWeek: null },
       pluxeeMonthly: 210, area: '', convenientSellerId: 'carrefour',
-      transport: { mode: 'car', costPerKm: 0.25, perStopCost: 0.5, defaultDistanceKm: 3, maxStops: 4, minExtraStopSaving: 3 },
+      // Extra-stop rule 1 DT net (decision D6, was 3 DT): nearby shops with real savings are worth suggesting.
+      transport: { mode: 'car', costPerKm: 0.25, perStopCost: 0.5, defaultDistanceKm: 3, maxStops: 4, minExtraStopSaving: 1 },
       storage: { freezer: true }, mealsPerDay: 1, members: {}, stockSnapshots: {}, partnerLabel: 'Hubby'
     };
   }

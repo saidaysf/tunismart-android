@@ -1,1 +1,41 @@
-/* TuniSmart upgrade — owned by track A2b (empty until implemented). */
+/* TuniSmart upgrade — track A2b: the item sheet's "Prices and sources", price statuses and Settings › Online prices.
+   Reuses the app's variables and classes (.card .offer .chip .linkbtn .check-row); only what they lack is here. */
+
+/* Long status labels ("Official price · Aziza catalogue · checked 2 h ago") wrap instead of widening the row at 320 px. */
+/* (A rounded rectangle, not a pill, once a label takes two lines; a one-line chip looks the same.) */
+.offer .chips .chip, .pline .chips .chip { white-space: normal; max-width: 100%; border-radius: 10px; }
+
+/* Prices and sources: one row per shop */
+.src-card { padding-top: 10px; }
+.src-row .pname { word-wrap: break-word; overflow-wrap: anywhere; }
+.src-row .pname .small { font-weight: 600; }
+.src-meta { margin-top: 3px; line-height: 1.45; word-wrap: break-word; overflow-wrap: anywhere; }
+.src-upcoming { opacity: .8; }
+.src-upcoming .price { color: var(--muted); }
+
+/* "Open ↗": a small link next to the source, never a full button */
+.linkbtn.src-open { font-size: 11.5px; padding: 0 2px; margin-left: 2px; vertical-align: baseline; }
+
+/* "Best per L": the verdict among the acceptable current prices (as the mock-up's green verdict) */
+.src-best { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--green-soft); color: var(--green-ink); font-size: 12.5px; font-weight: 600; line-height: 1.45; }
+.src-best b { display: block; font-weight: 800; margin-bottom: 2px; color: var(--text); }
+
+/* Promotion check (track C's facts), as the mock-up's walk/info box */
+.src-check { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--surface2); border: 1px solid var(--line); font-size: 12px; color: var(--text2); line-height: 1.5; }
+.src-check b { display: block; font-weight: 800; margin-bottom: 2px; }
+/* one promotion of the check (shop · product: the offer), its lines, and a condition not met */
+.src-check .src-check-head { margin-top: 6px; font-weight: 700; color: var(--text); word-wrap: break-word; overflow-wrap: anywhere; }
+.src-check .src-check-sum { font-weight: 700; }
+.src-check .src-check-no { color: var(--warn); }
+
+/* What the online checks found per shop ("Monoprix: no price online — add one you saw") */
+.src-states { margin-top: 8px; }
+.src-states p { margin: 2px 0; font-size: 12px; color: var(--muted); font-weight: 600; line-height: 1.45; }
+
+/* Settings › Online prices */
+.src-set { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.src-set:last-child { border-bottom: 0; }
+.src-set-text { flex: 1; min-width: 0; }
+.src-set-text .pname { display: block; font-weight: 700; font-size: 14px; }
+.src-set-text .pmeta { display: block; font-size: 11.5px; color: var(--muted); font-weight: 600; line-height: 1.45; word-wrap: break-word; overflow-wrap: anywhere; }
+.src-toggle { flex: none; padding: 4px 0; font-size: 13px; }

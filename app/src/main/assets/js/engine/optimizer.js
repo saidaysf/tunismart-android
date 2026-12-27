@@ -162,6 +162,25 @@
     return { cost: km * perKm + stops * perStop + delivery, km: km, stops: stops, delivery: delivery, assumedDistance: assumed, assumedKm: assumedKm };
   }
 
+  /** Trips on the map (TS.trip, engine/trip.js): with the home set and the usual shop (when there is one) on the map, travel
+      is the route through the shops' places — straight line × road factor — priced by the way of travelling (car fuel,
+      taxi or louage fare, nothing on foot); shops not on the map keep their typed or assumed distance. Otherwise null and
+      every caller keeps the radial model above, unchanged. */
+  function geoContext(t, sellersById, convenientId) {
+    var TRIP = TS.trip;
+    if (!TRIP || typeof TRIP.context !== 'function' || typeof TRIP.travel !== 'function') return null;
+    var ctx = TRIP.context(t, sellersById || {}, convenientId);
+    if (!ctx || !ctx.home || (ctx.usualId && !ctx.usual)) return null;
+    return ctx;
+  }
+  /** transportCost, or the trip on the map when the home and the usual shop's place are known (same shape, plus `trip`:
+      the extra compared with home → usual shop → home). For callers outside the optimiser (recorded trips, bulk tips). */
+  function travelCost(ids, sellersById, transport, convenientId) {
+    var t = Object.assign({}, DEFAULT_TRANSPORT, transport || {});
+    var ctx = geoContext(t, sellersById, convenientId && sellersById && sellersById[convenientId] ? convenientId : null);
+    return ctx ? TS.trip.travel(ids || [], ctx) : transportCost(ids, sellersById, t);
+  }
+
   /** Order stops: the preferred shopping area first, then the nearest area, shops of the same area together, online last. */
   function routeOrder(ids, sellersById, preferredZone) {
     var pz = U.key(preferredZone || '');
@@ -193,8 +212,18 @@
     var sellersById = opts.sellersById || {};
     var t = Object.assign({}, DEFAULT_TRANSPORT, opts.transport || {});
     var maxStops = Math.max(1, Math.round(U.num(t.maxStops, 4)));
-    var minExtra = Math.max(0, U.num(t.minExtraStopSaving, 3));
     var convenientId = opts.convenientId && sellersById[opts.convenientId] ? opts.convenientId : null;
+    // The extra-stop rule: the saved value, except that with the home set an old default never chosen reads as 1 DT (D6).
+    var minExtra = TS.trip && TS.trip.threshold ? TS.trip.threshold(t) : Math.max(0, U.num(t.minExtraStopSaving, 3));
+    var geo = geoContext(t, sellersById, convenientId);
+    // On foot nothing is charged, so a walk longer than maxWalkKm on top of the usual trip is not planned (unless nothing else is).
+    var walkCap = geo && geo.mode === 'walk' ? geo.maxWalkKm : null;
+    var travelMemo = {};
+    function travel(ids) {
+      if (!geo) return transportCost(ids, sellersById, t);
+      var k = ids.slice().sort().join('\u0001');
+      return travelMemo[k] || (travelMemo[k] = TS.trip.travel(ids, geo));
+    }
     var zone = U.key(t.preferredZone || '');
     function outsideZone(sid) { var s = sellersById[sid]; return !!(zone && s && s.type !== 'online' && U.key(s.zone || '') !== zone); }
 
@@ -205,10 +234,10 @@
     // Coverage is weighed, not absolute: an item must be bought where it is known to be sold when it is worth more than
     // the detour to the nearest shop that has it plus the extra-stop threshold, or when the household's rules tie it to a
     // brand or a shop. Any other item left uncovered counts at its estimate (bought at one of the plan's shops).
-    var homeTravel = convenientId ? transportCost([convenientId], sellersById, t).cost : 0;
+    var homeTravel = convenientId ? travel([convenientId]).cost : 0;
     var detours = {};
     function detour(sid) {
-      if (detours[sid] === undefined) detours[sid] = sid === convenientId ? 0 : transportCost(convenientId ? [convenientId, sid] : [sid], sellersById, t).cost - homeTravel;
+      if (detours[sid] === undefined) detours[sid] = sid === convenientId ? 0 : travel(convenientId ? [convenientId, sid] : [sid]).cost - homeTravel;
       return detours[sid];
     }
     priced.forEach(function (i) {
@@ -265,7 +294,7 @@
       // at those stops — or, when no shop of the subset gets a line (a baseline shop with no known prices), at the subset.
       var visited = subset.filter(function (sid) { return used[sid]; });
       if (!visited.length && uncovered.length) visited = subset;
-      var tr = transportCost(visited, sellersById, t);
+      var tr = travel(visited);
       return { subset: subset, visited: visited, goods: goods, est: est, uncovered: uncovered, mustUncovered: must, assign: assign, transport: tr,
         total: goods + est + tr.cost, outside: subset.filter(outsideZone).length };
     }
@@ -277,15 +306,28 @@
       if (a.mustUncovered !== b.mustUncovered) return a.mustUncovered < b.mustUncovered;
       var oa = objective(a), ob = objective(b);
       if (oa < ob - 1e-6) return true;
-      if (Math.abs(oa - ob) <= 1e-6) return a.subset.length < b.subset.length || (a.subset.length === b.subset.length && a.total < b.total - 1e-6);
+      if (Math.abs(oa - ob) <= 1e-6) {
+        if (a.subset.length !== b.subset.length) return a.subset.length < b.subset.length;
+        if (a.total < b.total - 1e-6) return true;
+        // On the map, equal plans: the shorter route (on foot every route costs 0 DT).
+        return !!(geo && Math.abs(a.total - b.total) <= 1e-6 && a.transport.km < b.transport.km - 1e-6);
+      }
       return false;
     }
 
-    var best = null;
+    var best = null, anyBest = null;
+    function tooFar(e) { return walkCap !== null && e.transport.trip && e.transport.trip.extraKm > walkCap + 1e-9; }
     if (pool.length) {
       for (var k = 1; k <= Math.min(maxStops, pool.length); k++) {
-        U.combinations(pool, k).forEach(function (sub) { var e = evaluate(sub); if (better(e, best)) best = e; });
+        U.combinations(pool, k).forEach(function (sub) {
+          var e = evaluate(sub);
+          if (walkCap !== null && better(e, anyBest)) anyBest = e;
+          if (!tooFar(e) && better(e, best)) best = e;
+        });
       }
+      // The walking limit is a preference: it never leaves an item the household's rules tie to a shop (exact brand,
+      // only-at shop, or worth the detour) unbought when a longer walk would cover it.
+      if (!best || (anyBest && anyBest.mustUncovered < best.mustUncovered)) best = anyBest;
     }
     var baseline = convenientId ? evaluate([convenientId]) : null;
     // Stay with the convenient shop unless going elsewhere saves a meaningful amount — but only when it leaves no more
@@ -304,9 +346,13 @@
       });
       // Net value of this stop: how much more the plan would cost (travel included) without it. oldLines: lines priced
       // from old or estimated prices, so that value is not presented as if it rested on current prices.
-      var gain = best.subset.length > 1 ? evaluate(best.subset.filter(function (x) { return x !== sid; })).total - best.total : null;
+      var without = best.subset.length > 1 ? evaluate(best.subset.filter(function (x) { return x !== sid; })) : null;
+      var gain = without ? without.total - best.total : null;
+      // On the map: the distance, time and travel money this stop adds to the rest of the plan.
+      var bt = best.transport.trip, wt = without && without.transport.trip;
+      var detourOf = bt && wt ? { km: bt.km - wt.km, minutes: bt.minutes - wt.minutes, cost: best.transport.cost - without.transport.cost, walking: bt.walking, approx: true } : null;
       return { sellerId: sid, seller: sellersById[sid], lines: lines, subtotal: U.sum(lines, function (l) { return l.cost; }), netGain: gain,
-        oldLines: lines.filter(function (l) { return l.offer.status && l.offer.status.current === false; }).length };
+        oldLines: lines.filter(function (l) { return l.offer.status && l.offer.status.current === false; }).length, detour: detourOf };
     }).filter(function (s) { return s.lines.length || s.sellerId === convenientId; });
 
     var savings = null;
@@ -343,7 +389,7 @@
       var i = priced.filter(function (x) { return x.id === id; })[0], top = null;
       if (!i) return;
       Object.keys(i.bySeller).forEach(function (sid) {
-        var extra = Math.max(0, transportCost(best.visited.concat([sid]), sellersById, t).cost - best.transport.cost);
+        var extra = Math.max(0, travel(best.visited.concat([sid])).cost - best.transport.cost);
         var v = i.bySeller[sid].cost + extra;
         if (!top || v < top.v - 1e-9) top = { sellerId: sid, extraTravel: extra, cost: i.bySeller[sid].cost, v: v };
       });
@@ -356,20 +402,24 @@
       uncoveredInfo: uncoveredInfo,
       estimates: best ? best.uncovered.reduce(function (m, id) { var it = priced.filter(function (i) { return i.id === id; })[0]; m[id] = it ? it.estimate : null; return m; }, {}) : {},
       goods: best ? best.goods : 0, estimatedGoods: best ? best.est : 0,
-      transport: best ? best.transport : transportCost([], sellersById, t),
+      transport: best ? best.transport : travel([]),
       total: best ? best.total : 0,
-      baseline: baseline ? { sellerId: convenientId, goods: baseline.goods, estimatedGoods: baseline.est, transport: baseline.transport, total: baseline.total, uncovered: baseline.uncovered } : null,
+      // On the map: the plan's extra distance, time and travel money compared with home → usual shop → home (TS.trip.extra's
+      // shape); null without a home (the radial model). The baseline's trip is the usual trip itself (extra 0).
+      trip: best && best.transport.trip ? best.transport.trip : null,
+      baseline: baseline ? { sellerId: convenientId, goods: baseline.goods, estimatedGoods: baseline.est, transport: baseline.transport, total: baseline.total, uncovered: baseline.uncovered,
+        trip: baseline.transport.trip || null } : null,
       savings: savings,
       // How many items have a price at a shop other than the usual one: without any, "the usual shop alone is best" is unknown.
       comparedShops: priced.filter(function (i) { return Object.keys(i.bySeller).some(function (sid) { return sid !== convenientId; }); }).length,
-      settings: { maxStops: maxStops, minExtraStopSaving: minExtra, preferredZone: t.preferredZone || '' }
+      settings: { maxStops: maxStops, minExtraStopSaving: minExtra, preferredZone: t.preferredZone || '', geo: !!geo, mode: geo ? geo.mode : (t.mode || null), maxWalkKm: walkCap }
     };
   }
 
   var api = {
     DEFAULT_TRANSPORT: DEFAULT_TRANSPORT, TRANSPORT_MODES: TRANSPORT_MODES, SWAP: SWAP, OLD_DAYS: OLD_DAYS,
     usualPack: usualPack, needOf: needOf, costFor: costFor, basisOf: basisOf, isPlannable: isPlannable, candidatesFor: candidatesFor,
-    transportCost: transportCost, routeOrder: routeOrder, optimiseBasket: optimiseBasket
+    transportCost: transportCost, travelCost: travelCost, geoContext: geoContext, routeOrder: routeOrder, optimiseBasket: optimiseBasket
   };
   TS.optimizer = api;
   if (typeof module === 'object' && module.exports) module.exports = api;

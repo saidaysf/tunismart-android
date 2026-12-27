@@ -1,0 +1,7 @@
+[
+ {"magasin_code":"1001","storelocator_id":1,"storename":"Centre - Rue Exemple","city":"Ville A","region_id":1,"region_name":"Tunis","longitude":"10.1801","latitude":"36.8001","images":null},
+ {"magasin_code":"1002","storelocator_id":2,"storename":"Testour - Route Exemple","city":"Testour","region_id":2,"region_name":"Beja","longitude":"9.4401","latitude":"36.5501","images":null},
+ {"magasin_code":"9001","storelocator_id":3,"storename":"test","city":"Ville T","region_id":0,"region_name":"Ville T","longitude":"10.15","latitude":"36.75","images":null},
+ {"magasin_code":"TEST_EX1","storelocator_id":4,"storename":"Exemple","city":"Ville T","region_id":0,"region_name":"Ville T","longitude":"10.2","latitude":"36.81","images":null},
+ {"magasin_code":"1003","storelocator_id":5,"storename":"Hors zone","city":"Ville B","region_id":3,"region_name":"Ailleurs","longitude":"2.35","latitude":"48.85","images":null}
+]

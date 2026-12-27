@@ -1,1 +1,46 @@
-/* TuniSmart upgrade — owned by track B (empty until implemented). */
+/* TuniSmart — branch picker, maps and trip settings (track B). */
+.ts-map { height: 220px; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: var(--surface2); margin: 10px 0; position: relative; z-index: 0; }
+.ts-map-home { height: 260px; }
+.ts-map-off { display: flex; align-items: center; justify-content: center; height: 100%; padding: 16px; text-align: center; font-size: 12.5px; color: var(--muted); }
+.ts-map .leaflet-container, .ts-map.leaflet-container { font: inherit; font-size: 12px; background: var(--surface2); }
+.ts-map .leaflet-control-attribution { font-size: 10px; }
+[data-theme="dark"] .ts-map .leaflet-tile-pane { filter: brightness(.82) contrast(1.05); }
+
+.ts-home-pin, .ts-new-pin { background: transparent; border: 0; }
+.ts-home-pin span, .ts-new-pin span { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 50%; box-sizing: border-box;
+  background: var(--green, #1fa463); color: #fff; font-weight: 800; font-size: 17px; line-height: 1; box-shadow: 0 2px 6px rgba(0,0,0,.35); border: 2px solid #fff; }
+.ts-new-pin span { width: 26px; height: 26px; background: #2f6fdb; font-size: 16px; }
+
+.b-sheet .b-home { gap: 8px; margin-bottom: 8px; }
+.b-sheet .b-q { margin-top: 2px; }
+.b-sheet .b-tools { gap: 8px; margin: 4px 0 6px; flex-wrap: wrap; }
+.b-sheet .b-tools .small { flex: 1; min-width: 140px; }
+.b-sheet .b-note { margin-top: 12px; line-height: 1.5; }
+.b-sheet .b-where { margin: 2px 0 4px; }
+.b-add { margin: 6px 0 10px; }
+.b-row { gap: 6px; }
+.b-row .pinfo { padding: 0; background: none; border: 0; color: inherit; }
+.b-row .pname { white-space: normal; }
+.b-row .pname, .b-row .pmeta { overflow-wrap: break-word; word-wrap: break-word; } /* a long address or name wraps at 320 px */
+.b-row .b-ar { font-weight: 600; color: var(--muted); }
+.b-row .b-acts { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; }
+.b-row .b-acts .linkbtn { padding: 2px 0; font-size: 12px; }
+.b-row.flash { background: var(--green-soft); transition: background .3s; }
+.b-star { flex: none; width: 34px; height: 34px; border-radius: 50%; font-size: 19px; line-height: 1; color: var(--faint, #999); background: none; border: 0; }
+.b-star.on { color: #d69e2e; }
+.b-star-gap { flex: none; width: 34px; }
+
+/* Trip settings: the sections shown for the chosen way of travelling. */
+.trip-form .trip-sec { display: none; }
+.trip-form[data-mode="car"] .trip-car, .trip-form[data-mode="walk"] .trip-walk,
+.trip-form[data-mode="taxi"] .trip-fare, .trip-form[data-mode="louage"] .trip-fare { display: block; }
+.trip-form .trip-fuel-chips { margin: 6px 0 8px; }
+.trip-form .trip-fuel-chips button { min-height: 32px; padding: 5px 10px; font-size: 12px; }
+.trip-form .trip-out { margin: 2px 0 12px; font-weight: 600; }
+.b-line { gap: 8px; margin: 2px 0 12px; }
+.b-line .small { flex: 1; min-width: 0; }
+.field .b-line { margin: 0; }
+.trip-form .trip-thr { margin-bottom: 4px; }
+/* integration: the OpenStreetMap attribution under its shops, and the note on the one search online */
+.b-sheet .b-attr { margin: 8px 0 0; }
+.b-sheet .b-live { margin: 0 0 8px; line-height: 1.45; }

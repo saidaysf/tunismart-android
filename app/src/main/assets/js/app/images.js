@@ -152,12 +152,16 @@
   var IMG = {
     // Outside a page (Node tests) nothing goes to the network unless a test says so.
     online: function () { return root.navigator && root.document ? navigator.onLine !== false : false; },
-    /** Candidate pictures from Open Food Facts, best first. */
-    search: function (product, text) {
+    /** Candidate pictures from Open Food Facts, best first. Goes through the phone's shared Open Food Facts limiter
+        (TS.catsearch, at most 8 searches a minute with the Add Items suggestions): opts.background (the automatic search)
+        waits for its turn; the photo finder waits up to 10 s, then fails like a network error. */
+    search: function (product, text, opts) {
       var q = text || queryFor(product);
       if (!q) return Promise.resolve([]);
       var url = 'https://search.openfoodfacts.org/search?q=' + encodeURIComponent(q) + '&page_size=16&fields=code,product_name,brands,quantity,image_front_url,image_front_small_url';
-      return fetchJSON(url).then(function (d) {
+      var lim = TS.catsearch && TS.catsearch.limiter, bg = !!(opts && opts.background);
+      var turn = lim ? lim.acquire(bg ? 'auto' : 'photo', bg ? null : 10000) : Promise.resolve();
+      return turn.then(function () { return fetchJSON(url); }).then(function (d) {
         return (d.hits || []).filter(function (h) { return h.image_front_url; }).map(function (h) {
           return { code: h.code, name: h.product_name || '', brands: (h.brands || []).map(function (b) { return String(b).replace(/^xx:/, ''); }), quantity: h.quantity || '',
             image: h.image_front_url, thumb: h.image_front_small_url || h.image_front_url, match: score(h, product) };
@@ -322,7 +326,7 @@
         var had = cur.imageId || null;
         return IMG.photoMissing(had).then(function (missing) {
           if (!missing) return null;
-          return IMG.search(cur).then(function (list) {
+          return IMG.search(cur, null, { background: true }).then(function (list) {
             st.failures = 0;
             var best = list[0], now = S.get('products', p.id);
             var attach = best && best.match.score >= 0.85 && best.match.brandMatched && now && (now.imageId || null) === had;
