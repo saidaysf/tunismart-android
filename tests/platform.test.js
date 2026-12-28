@@ -52,8 +52,7 @@ test('PL1: no Java API above Android 6 (API 23) and no deprecated or unbuilt API
     [/\bBuildConfig\b/, 'BuildConfig (not generated without buildFeatures.buildConfig)'],
     [/setGeolocationDatabasePath|requestSingleUpdate|new Handler\(\)|\bAsyncTask\b|getPackageInfo\(|new URL\(/, 'deprecated API'],
     [/\brecord\s+[A-Z]\w*\s*\(|\bsealed\b|\bpermits\b|"""|\bvar\s+[a-z]\w*\s*=|case\s+[^:\n]*->/, 'Java 14+ syntax (records, sealed, text blocks, var, switch arrows)'],
-    [/\bLocationListener\b|\bLocationManager\b/, 'native location (AbstractMethodError on API < 30; WebView geolocation is used)'],
-    [/com\.google\.mlkit|TextRecognition/, 'ML Kit (design D11: no receipt OCR in this round)']
+    [/\bLocationListener\b|\bLocationManager\b/, 'native location (AbstractMethodError on API < 30; WebView geolocation is used)']
   ];
   for (const f of javaFiles) {
     const code = codeOnly(f.src);
@@ -182,10 +181,10 @@ test('PL8: maps and user agent: geo: link formatted with Locale.US, https fallba
   assert.match(main, /private static final String APP_PAGES = "https:\/\/appassets\.androidplatform\.net\/assets\/";/);
 });
 
-test('PL9: no new Gradle dependency, same SDK levels (design D11: no ML Kit, no OkHttp)', () => {
+test('PL9: exactly these Gradle dependencies (ML Kit text recognition since 2.1, no OkHttp), same SDK levels', () => {
   const gradle = read(ROOT, 'app', 'build.gradle');
   const deps = [...gradle.matchAll(/^\s*(implementation|api|testImplementation|androidTestImplementation)\s+'([^']+)'/gm)].map((m) => m[2]);
-  assert.deepEqual(deps, ['androidx.webkit:webkit:1.12.1', 'androidx.core:core:1.13.1']);
+  assert.deepEqual(deps, ['androidx.webkit:webkit:1.12.1', 'androidx.core:core:1.13.1', 'com.google.mlkit:text-recognition:16.0.1']);
   assert.match(gradle, /compileSdk 35/);
   assert.match(gradle, /minSdk 23/);
   assert.match(gradle, /targetSdk 35/);

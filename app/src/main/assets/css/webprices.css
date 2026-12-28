@@ -1,0 +1,22 @@
+/* TuniSmart — prices saved from shop websites: the "Open <shop> in the app" chips, Settings › Online prices › Shop websites
+   and the review sheet "Prices saved from websites" (js/ui/webprices.js). */
+.wp-chips { margin-top: 8px; }
+.wp-note { margin: 6px 0 0; }
+.wp-set { padding: 10px 0 2px; border-top: 1px solid var(--line); }
+.wp-set .pname { display: block; font-weight: 700; font-size: 14px; }
+.wp-set p { margin: 6px 0; line-height: 1.45; overflow-wrap: anywhere; }
+.wp-set .btn { margin-top: 4px; }
+.wp-review .wp-page { margin-top: 14px; overflow-wrap: anywhere; }
+.wp-row { border: 1px solid var(--line); border-radius: 12px; padding: 6px 12px 2px; margin-bottom: 10px; overflow-wrap: anywhere; min-width: 0; }
+.wp-row .wp-tick { align-items: flex-start; }
+.wp-row .wp-tick input { flex: none; margin-top: 1px; }
+.wp-row .wp-name { font-weight: 700; min-width: 0; }
+.wp-row .wp-price { font-size: 15px; margin: 0 0 2px; }
+.wp-row .wp-meta { margin-bottom: 2px; }
+.wp-row .wp-why { margin: 2px 0 8px; font-weight: 600; }
+.wp-row .wp-why.ok { color: var(--green-ink); }
+.wp-row .wp-why.check { color: var(--warn); }
+.wp-row .field { margin-bottom: 8px; }
+.wp-row select.input { text-overflow: ellipsis; }
+/* (integration) "Open <shop> in the app" after a shop's "no price online" line, under the item's Prices and sources */
+.src-states .linkbtn[data-action="wp-open"] { padding: 0; font-size: 12px; }

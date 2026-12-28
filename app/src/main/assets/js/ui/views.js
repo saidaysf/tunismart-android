@@ -26,34 +26,40 @@
   }
   /** Where the Plan's prices come from besides the household, for the honesty line under it: the shops whose prices read
       online are used in this plan, or are read on this phone (a feed switched on, with prices); and whether Open Prices
-      community prices are. { shops: [names], community: bool } — empty without such prices. */
+      community prices are. { shops: [names], pages: [names], community: bool } — empty without such prices. shops: a feed reads
+      them; pages: only prices the household saved from a shop's web page (indicative; no catalogue is connected for them). */
   function liveFeeds(plan) {
-    var PF = TS.pricefeed, out = { shops: [], community: false }, seen = {}, srcs = [];
+    var PF = TS.pricefeed, out = { shops: [], pages: [], community: false }, seen = {}, srcs = [];
     try { srcs = TS.sources && TS.sources.list ? TS.sources.list() || [] : []; } catch (e) { srcs = []; }
+    // (integration) prices saved from shops' web pages share the feed 'page': each shop is named, not only the first one
+    function feedKey(r) { return r.feed === 'page' ? 'page|' + (r.sellerId || '') : r.feed; }
     function add(r) {
-      if (!r || !r.feed || seen[r.feed] || (r.source !== 'official' && r.source !== 'online' && r.source !== 'community')) return;
-      seen[r.feed] = true;
+      if (!r || !r.feed || seen[feedKey(r)] || (r.source !== 'official' && r.source !== 'online' && r.source !== 'community')) return;
+      seen[feedKey(r)] = true;
       if (r.source === 'community') { out.community = true; return; }
-      var s = srcs.filter(function (x) { return x && x.feed === r.feed; })[0];
-      out.shops.push(s && s.name ? s.name : sellerName(r.retailer || r.sellerId));
+      var s = srcs.filter(function (x) { return x && x.feed === r.feed; })[0], name = s && s.name ? s.name : sellerName(r.retailer || r.sellerId);
+      var list = r.feed === 'page' ? out.pages : out.shops;
+      if (list.indexOf(name) === -1) list.push(name);
     }
     if (plan && plan.stops) plan.stops.forEach(function (st) { (st.lines || []).forEach(function (l) { add(l.offer && l.offer.rec); }); });
     if (PF) S.all('prices').forEach(function (r) {
-      if (!r.feed || seen[r.feed]) return;
+      if (!r.feed || seen[feedKey(r)]) return;
       var on = false;
       try { on = PF.enabled ? PF.enabled(r.feed) !== false : true; } catch (e) { on = false; }
       if (on) add(r);
     });
+    out.pages = out.pages.filter(function (n) { return out.shops.indexOf(n) === -1; });
     return out;
   }
-  function liveFeedNames(plan) { return liveFeeds(plan).shops; }
+  function liveFeedNames(plan) { var f = liveFeeds(plan); return f.shops.concat(f.pages); }
   function andList(xs) { return xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1]; }
   /** The honesty line under the Plan (ui-smoke reads "no live shop catalogue" in it). */
   function sourcesLine(plan, partner) {
     var f = liveFeeds(plan), who = 'what you and ' + partner + ' recorded';
-    if (!f.shops.length && !f.community) return 'Prices come only from ' + who + ' — no live shop catalogue is connected.';
+    if (!f.shops.length && !f.pages.length && !f.community) return 'Prices come only from ' + who + ' — no live shop catalogue is connected.';
     var from = [who];
     if (f.shops.length) from.push('prices read online for ' + andList(f.shops));
+    if (f.pages.length) from.push('prices you saved from the website' + (f.pages.length === 1 ? ' of ' : 's of ') + andList(f.pages) + ' (indicative)');
     if (f.community) from.push('Open Prices (shared by other shoppers, shown as old prices)');
     return 'Prices come from ' + andList(from) + ' — no live shop catalogue is connected' + (f.shops.length ? ' for the other shops.' : '.');
   }

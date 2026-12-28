@@ -1,0 +1,17 @@
+<!doctype html>
+<!-- Synthetic page (invented shop and product): a product page described with schema.org JSON-LD in an @graph,
+     the product's offer in dinars, its brand, barcode and size; a related product in the page's text only. -->
+<html lang="fr"><head><meta charset="utf-8"><title>Lait demi-écrémé TestLait 1L – Boutique Exemple</title>
+<script type="application/ld+json">
+{ "@context": "https://schema.org", "@graph": [
+  { "@type": "WebSite", "@id": "https://boutique.example.tn/#website", "name": "Boutique Exemple" },
+  { "@type": "BreadcrumbList", "itemListElement": [ { "@type": "ListItem", "position": 1, "name": "Accueil", "item": "https://boutique.example.tn/" } ] },
+  { "@type": "Product", "@id": "https://boutique.example.tn/produit/lait-demi-ecreme-1l#product", "name": "Lait demi-&eacute;cr&eacute;m&eacute; TestLait 1L",
+    "brand": { "@type": "Brand", "name": "TestLait" }, "gtin13": "6190000000019", "sku": "TL-1L",
+    "image": [ "https://boutique.example.tn/img/lait-1l.jpg" ], "url": "https://boutique.example.tn/produit/lait-demi-ecreme-1l",
+    "offers": { "@type": "Offer", "price": "1.350", "priceCurrency": "TND", "availability": "https://schema.org/InStock",
+      "url": "https://boutique.example.tn/produit/lait-demi-ecreme-1l" } } ] }
+</script></head>
+<body><header><a href="/panier">Panier : 0,000 DT</a></header>
+<main><h1>Lait demi-écrémé TestLait 1L</h1><p class="price">1,350 DT</p>
+<section class="related"><h2>Vous aimerez aussi</h2><p>Yaourt nature — 0,450 DT</p></section></main></body></html>

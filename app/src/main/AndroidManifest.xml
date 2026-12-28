@@ -38,6 +38,13 @@
             </intent-filter>
         </activity>
 
+        <!-- The in-app shop browser with Save price: opened only by the app itself, never by another app. -->
+        <activity
+            android:name=".BrowseActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

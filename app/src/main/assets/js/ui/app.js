@@ -94,6 +94,8 @@
       if (SY.ready()) SY.start();
       scheduleRender();
       if (TS.pricefeed && TS.pricefeed.kick) TS.pricefeed.kick('resume');
+      // back from the shop browser: the prices saved on its pages, for review
+      if (TS.webpricesUI && TS.webpricesUI.onResume) { try { TS.webpricesUI.onResume(); } catch (e) { if (root.console) console.warn('TuniSmart: website prices', e); } }
     }
   };
 
@@ -153,6 +155,8 @@
       bindEvents();
       go('lists');
       if (problem) { UI.toast(problem.text, null, null, 8000); return; }
+      // prices saved in the shop browser while the app was closed, or still waiting for review
+      if (TS.webpricesUI && TS.webpricesUI.onStart) { try { TS.webpricesUI.onStart(); } catch (e) { if (root.console) console.warn('TuniSmart: website prices', e); } }
       SY.start().catch(function () { /* status shows the problem */ });
       setTimeout(autoPhotos, 3000);
       root.addEventListener('online', function () { setTimeout(autoPhotos, 2000); });

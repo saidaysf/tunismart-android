@@ -1,0 +1,16 @@
+<!doctype html>
+<!-- Synthetic page (invented shop and products): a category page whose products are a schema.org ItemList of ListItems,
+     one with an AggregateOffer at a single price, one with a price range (no single price: skipped). -->
+<html lang="fr"><head><meta charset="utf-8"><title>Épicerie – Boutique Exemple</title>
+<script type="application/ld+json">
+{ "@context": "https://schema.org", "@type": "ItemList", "name": "Épicerie", "itemListElement": [
+  { "@type": "ListItem", "position": 1, "item": { "@type": "Product", "name": "Café moulu Cafetest 250 g", "url": "https://boutique.example.tn/cafe-250",
+    "offers": { "@type": "Offer", "price": 7.45, "priceCurrency": "TND" } } },
+  { "@type": "ListItem", "position": 2, "item": { "@type": "Product", "name": "Riz long grain 1 kg", "url": "https://boutique.example.tn/riz-1kg",
+    "offers": { "@type": "AggregateOffer", "lowPrice": "2.900", "highPrice": "2.900", "offerCount": 1, "priceCurrency": "TND" } } },
+  { "@type": "ListItem", "position": 3, "item": { "@type": "Product", "name": "Thé vert (plusieurs formats)", "url": "https://boutique.example.tn/the",
+    "offers": { "@type": "AggregateOffer", "lowPrice": "1.200", "highPrice": "6.800", "priceCurrency": "TND" } } },
+  { "@type": "ListItem", "position": 4, "item": { "@type": "Product", "name": "Sucre blanc 1 kg", "url": "https://boutique.example.tn/sucre-1kg",
+    "offers": [ { "@type": "Offer", "price": "1,350", "priceCurrency": "TND" } ] } }
+] }
+</script></head><body><h1>Épicerie</h1><p>Nos produits.</p></body></html>

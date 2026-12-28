@@ -251,8 +251,10 @@
     }
     if (ended) return mkStatus('historical', age, 'Old price · valid until ' + dayText(to, now), extra);
     if (rec.source === 'online' || rec.indicative) {
-      if (checkDays > staleDays(category)) return mkStatus('historical', age, 'Old price · ' + checkedText(checked, now), extra);
-      return mkStatus('online', age, 'Website price' + (rec.indicative ? ' · indicative' : '') + ' · ' + checkedText(checked, now), Object.assign(extra, { indicative: !!rec.indicative }));
+      // a price saved from a shop's web page (feed 'page', the in-app shop browser) names the website it was read on
+      var site = rec.feed === 'page' && hostOf(rec.url) ? ' · ' + hostOf(rec.url) : '';
+      if (checkDays > staleDays(category)) return mkStatus('historical', age, 'Old price · ' + checkedText(checked, now) + site, extra);
+      return mkStatus('online', age, 'Website price' + (rec.indicative ? ' · indicative' : '') + ' · ' + checkedText(checked, now) + site, Object.assign(extra, { indicative: !!rec.indicative }));
     }
     if (!to && checkDays > OFFICIAL_FRESH_DAYS) return mkStatus('historical', age, 'Old price · ' + checkedText(checked, now), extra);
     // (B1) a card / minimum-spend price the household has not confirmed ("We qualify": promo.met) is the shop's official price

@@ -15,8 +15,12 @@ android {
         applicationId 'com.tunismart.shopper'
         minSdk 23
         targetSdk 35
-        versionCode 2
-        versionName '2.0'
+        versionCode 3
+        versionName '2.1'
+        // Text recognition brings native code: only the two ARM kinds that phones use, to keep the APK small.
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a'
+        }
     }
 
     if (tsKeystore) {
@@ -47,4 +51,16 @@ dependencies {
     implementation 'androidx.webkit:webkit:1.12.1'
     // Edge-to-edge insets, FileProvider for camera captures and backups
     implementation 'androidx.core:core:1.13.1'
+    // Reading receipts and price tags on the phone: ML Kit text recognition with the bundled Latin model
+    // (works offline, needs no Play services)
+    implementation 'com.google.mlkit:text-recognition:16.0.1'
+
+    // Since Kotlin 1.8, kotlin-stdlib holds the classes of kotlin-stdlib-jdk7 and -jdk8. ML Kit's dependencies (through
+    // AndroidX appcompat and kotlinx-coroutines) still ask for the old 1.6.21 copies, whose classes would then be in the
+    // app twice ("Duplicate class kotlin.collections.jdk8..." at the build's duplicate-class check). 1.8.0 of both is an
+    // empty redirect to kotlin-stdlib. No effect when neither is in the dependency graph.
+    constraints {
+        implementation('org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.0') { because 'merged into kotlin-stdlib since Kotlin 1.8' }
+        implementation('org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.0') { because 'merged into kotlin-stdlib since Kotlin 1.8' }
+    }
 }

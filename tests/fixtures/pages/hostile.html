@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- Synthetic page whose own scripts replace JSON, Array.prototype methods, Object.keys, parseFloat and String trim, and add
+     an inherited "price" to every object: the reader must not depend on any of them. Invented shop and product. -->
+<html lang="fr"><head><meta charset="utf-8"><title>Pois chiches – Boutique exemple</title>
+<script>
+(function () {
+  function boom() { throw new Error('replaced by the page'); }
+  // kept so that the test can put everything back once the page was read (its own tools need them)
+  var keep = window.__originals = { JSON: window.JSON, isArray: Array.isArray, keys: Object.keys, parseFloat: window.parseFloat, Number: window.Number, trim: String.prototype.trim, array: {} };
+  ['push', 'pop', 'shift', 'unshift', 'slice', 'splice', 'map', 'forEach', 'filter', 'some', 'every', 'indexOf', 'join', 'concat', 'reduce', 'sort'].forEach(function (k) { keep.array[k] = Array.prototype[k]; });
+  window.JSON = { parse: boom, stringify: boom };
+  ['push', 'pop', 'shift', 'unshift', 'slice', 'splice', 'map', 'forEach', 'filter', 'some', 'every', 'indexOf', 'join', 'concat', 'reduce', 'sort'].forEach(function (k) { Array.prototype[k] = boom; });
+  Array.isArray = function () { return false; };
+  Object.keys = boom;
+  window.parseFloat = function () { return 999; };
+  window.Number = function () { return 999; };
+  String.prototype.trim = function () { return 'hacked'; };
+  Object.defineProperty(Object.prototype, 'price', { get: function () { return 999; }, configurable: true });
+  Object.defineProperty(Object.prototype, 'name', { get: function () { return 'hacked'; }, configurable: true });
+})();
+</script>
+<script type="application/ld+json">{ "@context": "https://schema.org", "@type": "Product", "name": "Pois chiches 500 g",
+  "offers": { "@type": "Offer", "price": "2.150", "priceCurrency": "TND" } }</script></head>
+<body><h1>Pois chiches 500 g</h1><p class="price">2,150 DT</p></body></html>

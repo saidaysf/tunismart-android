@@ -333,6 +333,26 @@ test('A2b-11: item sheet — per-retailer lines when nothing was found, and the 
     assert.match(s, /data-action="feed-check" data-pid="sug"/);
     assert.match(open('sug'), /<b>No price recorded yet\.<\/b> TuniSmart never invents prices/);
   });
+  // (integration, track W) with the shop browser of the phone app, a shop with no price online offers its website in the app,
+  // for this product; a shop the browser does not know keeps its line; without the browser, the lines as they were
+  const sites = [{ id: 'monoprix', name: 'Monoprix', url: 'https://www.monoprix.tn/', chain: 'monoprix' }, { id: 'carrefour', name: 'Carrefour', url: 'https://www.carrefour.tn/', chain: 'carrefour' }];
+  [true, false].forEach((on) => {
+    const f3 = fakeFeed();
+    withFakes({ pricefeed: f3.pf, sources: { list: () => SOURCES.concat([{ id: 'souk', name: 'Souk', feed: null, prices: 'none', promos: 'none' }]) },
+      webprices: { SITES: sites, available: () => on }, webpricesUI: { chips: () => '', settingsHtml: () => '', onStart() {}, onResume() {} } }, () => {
+      const s = section(open('sug'));
+      if (on) {
+        assert.match(s, /<p>Carrefour: no price online — save one from its website, or add one you saw <button type="button" class="linkbtn" data-action="wp-open" data-site="carrefour" data-pid="sug">Open Carrefour in the app<\/button><\/p>/);
+        assert.match(s, /<p>Monoprix: no price online — save one from its website, or add one you saw <button type="button" class="linkbtn" data-action="wp-open" data-site="monoprix" data-pid="sug">Open Monoprix in the app<\/button><\/p>/);
+      } else {
+        assert.match(s, /<p>Carrefour: no price online — add one you saw<\/p>/);
+        assert.match(s, /<p>Monoprix: no price online — add one you saw<\/p>/);
+        assert.ok(!/wp-open/.test(s), 'no shop browser: no button');
+      }
+      assert.match(s, /<p>Souk: no price online — add one you saw<\/p>/, 'no website in the browser for it: its line as it was');
+      assert.match(s, /<p>MG: not found on mg\.tn · checked 2 h ago<\/p>/, 'the other lines do not change');
+    });
+  });
   // feed switched off on this phone, check never run, offline, website refusing, error
   const f2 = fakeFeed({ stateFor: () => ({ mg: { at: ui.ago(60), result: 'offline' }, carrefour: { at: ui.ago(60), result: 'error' } }) });
   f2.off.aziza = true;
@@ -512,6 +532,18 @@ test('A2b-16: the Plan\'s honesty line names the shops read online when their pr
     assert.equal(line(), 'Prices come from what you and Hubby recorded and Open Prices (shared by other shoppers, shown as old prices) — no live shop catalogue is connected.');
     assert.match(line(), /no live shop catalogue/, 'ui-smoke reads these words in every case');
     ['i3'].forEach((id) => S.remove('listItems', id)); ['tea1', 'op1'].forEach((id) => S.remove('prices', id));
+    // (integration) prices saved from shops' web pages all have the feed 'page': each shop whose page prices the plan uses is named
+    S.put('prices', { id: 'pg1', productId: 'tea', sellerId: 'carrefour', brand: 'Sabrine', price: 3.2, packQty: 200, packUnit: 'g', date: day(0), source: 'online', feed: 'page', indicative: true,
+      url: 'https://www.carrefour.tn/the-vert-200g', checkedAt: ago(30), createdAt: 82 });
+    S.put('listItems', { id: 'i2', listId: 'L', productId: 'tea', name: 'Green tea', qty: 1, unit: 'pack', position: 1 });
+    S.put('prices', { id: 'pg2', productId: 'cof2', sellerId: 'monoprix', brand: 'Bondin', price: 9.5, packQty: 250, packUnit: 'g', date: day(0), source: 'online', feed: 'page', indicative: true,
+      url: 'https://www.monoprix.tn/cafe-grains-250g', checkedAt: ago(30), createdAt: 83 });
+    S.put('listItems', { id: 'i3', listId: 'L', productId: 'cof2', name: 'Coffee beans', qty: 1, unit: 'pack', position: 2 });
+    const honest = line(), used = TS.views.lastPlan.stops.map((st) => st.sellerId).sort().join();
+    assert.equal(used, 'carrefour,monoprix', 'the plan buys the tea at Carrefour and the coffee at Monoprix');
+    assert.deepEqual(TS.views.liveFeedNames(TS.views.lastPlan).slice().sort(), ['Carrefour', 'Monoprix']);
+    assert.match(honest, /^Prices come from what you and Hubby recorded and prices you saved from the websites of (Carrefour and Monoprix|Monoprix and Carrefour) \(indicative\) — no live shop catalogue is connected\.$/);
+    ['i2', 'i3'].forEach((id) => S.remove('listItems', id)); ['pg1', 'pg2'].forEach((id) => S.remove('prices', id));
   });
 });
 

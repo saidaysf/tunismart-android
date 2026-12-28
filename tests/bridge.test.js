@@ -250,7 +250,7 @@ test('BR14: has() and call() read TuniSmartNative when they run, not when the fi
   globalThis.TuniSmartNative = first.N;
   assert.equal(B.has('fetchText'), true);
   assert.equal(B.has('netPolicy'), true);
-  assert.equal(B.has('recognizeText'), false, 'no receipt reading in this APK (design D11)');
+  assert.equal(B.has('recognizeText'), false, 'this fake phone has no recognizeText, like an APK from before version 2.1');
   assert.deepEqual(await B.call(fetchVia('https://mg.tn/'), 1000), { meta: { status: 0, error: 'busy' }, body: null });
   globalThis.TuniSmartNative = second.N;
   const p = B.call(fetchVia('https://mg.tn/'), 1000);

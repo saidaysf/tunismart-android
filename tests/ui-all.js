@@ -1,6 +1,7 @@
 // Every browser check, one after another against the same BASE (one browser at a time): tests/ui-smoke.js (the whole app
 // and the upgrade end to end), then the per-track checks ui-A1 (suggestions), ui-A2a (price feeds), ui-A2b (prices and
-// sources), ui-B (branches, map, trips) and ui-C (deals, ways to buy the list). Prints each script's result and one total;
+// sources), ui-B (branches, map, trips), ui-C (deals, ways to buy the list), ui-D (receipt and price-tag photos, with the
+// phone's text recognition mocked) and ui-E (shop websites: the shop browser mocked, its saves reviewed). Prints each script's result and one total;
 // exits 1 when any check failed, a script stopped early or a request reached a host no mock answers (the scripts print
 // "UNMOCKED <url>" for it; ui-B and ui-C also fail their own "nothing else was contacted" checks). All of them run
 // offline, on synthetic data.
@@ -12,7 +13,7 @@ const fs = require('fs');
 const { spawn } = require('child_process');
 
 const OUT = process.argv[2] || path.join(__dirname, 'shots-all');
-const SCRIPTS = ['ui-smoke.js', 'ui-A1.js', 'ui-A2a.js', 'ui-A2b.js', 'ui-B.js', 'ui-C.js'];
+const SCRIPTS = ['ui-smoke.js', 'ui-A1.js', 'ui-A2a.js', 'ui-A2b.js', 'ui-B.js', 'ui-C.js', 'ui-D.js', 'ui-E.js'];
 const ONLY = String(process.env.ONLY || '').split(',').map((s) => s.trim()).filter(Boolean);
 const LIMIT_MS = 6 * 60 * 1000; // one script; the whole run stays within a few minutes
 

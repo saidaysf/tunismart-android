@@ -5,8 +5,10 @@ A shared shopping list for two adults and two cats that learns where each produc
 the cheapest realistic trip (including travel), tracks the 750 DT monthly budget, stock at home,
 meals and savings. Where a shop publishes its prices online (Aziza's weekly catalogue; MG's website,
 in the Android app), the app reads them and says where each price comes from and how far it can be
-trusted. Everything works offline on the phone; online prices and live sharing between both phones are
-optional.
+trusted. In the Android app it can also read a shop receipt or a shelf price tag from a photo, and
+open a shop's website inside the app so that you can save a price you find there; you check what was
+read before anything is saved. Everything works offline on the phone; online prices and live sharing
+between both phones are optional.
 
 
 1. BUILD AND INSTALL THE APK (no Android Studio needed)
@@ -16,6 +18,10 @@ optional.
    (or "Run workflow" to build again).
 3. Open the run → Artifacts → download "TuniSmart-debug-apk" → unzip → app-debug.apk.
 4. Copy app-debug.apk to the phone, open it, allow installation.
+
+The APK runs on ARM phones only (arm64-v8a and armeabi-v7a — what Android phones use). The text
+recognition built into the app comes with native code for each kind of processor, and only the two ARM
+kinds are kept, so the APK stays smaller; an x86 emulator without ARM translation refuses to install it.
 
 IMPORTANT — UPDATING WITHOUT LOSING DATA
 Android installs a new APK over the old one only if both are signed with the same key. Out of the box
@@ -65,10 +71,11 @@ Lists (the main screen)
   a link to the shop's page when it was read online. A price only with a shop's card says so
   ("Official price · with the Aziza card") and is neither a promotion nor the best price until you
   tick "We qualify" on it; a normal price the app works out from a published percentage reads
-  "≈ normal price". A shop with no price online says why, and no
-  price is made up for it. "Check prices now" asks every source again, "Add a price you saw" records
-  a shelf price, "Watch promotions" shows this product's promotions on the Plan even when it is not
-  on the list.
+  "≈ normal price". A shop with no price online says why, and no price is made up for it; in the
+  Android app, a shop whose website can be opened in the app offers "Open <shop> in the app" there
+  (see Shop websites below). "Check prices now" asks every source again, "Add a price you saw"
+  records a shelf price, "Watch promotions" shows this product's promotions on the Plan even when it
+  is not on the list.
 - ‹ switches lists, the clock shows past trips, the sliders open list options and settings,
   + next to "Share with Hubby" opens sharing.
 Plan (cart icon)
@@ -96,7 +103,8 @@ Plan (cart icon)
   that needs more stops than Trip settings allow, or has items not priced at its shops, is shown but
   never advised. Totals and savings that include estimates are marked ≈.
 - Tick items while shopping, then "Finish trip": correct the amounts from the receipt. This records
-  spending, Pluxee/card/cash, receipt prices, stock at home and savings.
+  spending, Pluxee/card/cash, receipt prices, stock at home and savings. In the Android app, "Scan
+  receipt" can fill in the amounts from a photo of the receipt (see Receipts and price tags below).
 - Trip settings (Plan → route icon): On foot, By car, Taxi or Louage / bus. By car, the fuel cost per
   km is your car's L/100 km × the fuel price (the official price, 2.525 DT/L unleaded since 24 Nov
   2022, is filled in with its date; edit it if you pay another). On foot nothing is charged, but a
@@ -118,6 +126,40 @@ Settings → Online prices
   in the app, and with every source switched off no price check runs. The card says what each shop
   gives (prices, flyers or nothing) and why, and what this phone reads there ("Read on this phone:
   …"); "How TuniSmart decides" names the shops whose prices are read online.
+Receipts and price tags (Android app)
+- Finish trip → "Scan receipt" (one for each shop, and one for the other items): take or choose a
+  photo of that shop's receipt. The amounts of this trip's items found on it are filled in, with
+  their quantity or weight when the receipt prints one (a line with no printed quantity keeps the
+  trip's own quantity), and marked "from receipt". A summary says how many lines were read,
+  whether they add up to the receipt's total (counting stamp duty, a discount on the whole receipt
+  or a return), which matches to check, the lines that are not on this trip ("Save their prices…"
+  saves only their prices) and the items not found on it. A new photo replaces what the last one
+  filled in; "Undo the amounts" puts back what was there. Nothing is saved until you tap Save trip,
+  and "All amounts match my receipt" is never ticked for you.
+- "Scan a receipt" (History — the clock — and List options → "Prices from a receipt") saves the
+  prices on a receipt without recording any spending. The review shows the shop and the date (read
+  from the receipt when it shows them) and each line with a price: its product (a match, a possible
+  match to check, or none), its price each or per kg, its quantity and any discount printed under it.
+  A line with no weight on it, for something you buy by weight, starts unticked: its price per kg is
+  not on the receipt. Only the ticked lines are saved, as your own prices "on a receipt", with Undo.
+- The price form → "Read the price tag" (for a new price): a photo of the shelf tag fills in the
+  price, the pack size or the price per kg / L, a "was" price as a discount with its regular price,
+  and a brand the product already has. The fields filled in are marked, and it says when the tag
+  looks like another of your products. Nothing is saved until you tap Save price; the price is then
+  "Seen on the shelf / label".
+- The text is read on the phone, also offline (see Privacy). It reads Latin letters and digits, not
+  Arabic script. Take the whole receipt or tag, flat and well lit, and check what was read.
+Shop websites (Android app)
+- Settings → Online prices → "Shop websites", "Look it up online" in an item's sheet or price form,
+  or a shop's "no price online" line: "Open <shop> in the app" opens the website of Monoprix,
+  Carrefour, Géant Drive, MG, Aziza or Ben Yaghlane in a browser inside the app, and "Another
+  website…" an https address you type. You browse the site yourself.
+- On a page with the price you want, tap "Save price": the app reads that page, only then. Back in
+  the app, "Prices saved from websites" lists the prices found, each with the product it matches (or
+  none), the shop, the size and any "was" price, shown as the shop's claim. Check or correct them,
+  then Save or Discard all (both can be undone). Saves not reviewed yet wait for you ("Review …
+  saved price" in Settings → Online prices).
+Nothing read from a photo or a shop's page is saved until you confirm it.
 Home — stock by place (pantry, fridge, freezer, cleaning, household, personal care, cats), items to use
 soon, things running low, a weekly meal plan built from what you have and what is in season, cat costs.
 Savings — money left this month, weekly/daily averages, projection, Pluxee, spending by category, month
@@ -128,6 +170,11 @@ Prices — honest by design
   and how old it is. Old prices are flagged, never presented as current; an estimate never reads as
   a verified price. Nothing is invented. Online search links open the browser; record what you find
   there as "Estimate" unless you saw it in the shop.
+- Prices read from photos and saved from shop websites say so too, and only once you have checked
+  them: a receipt gives your own receipt prices ("Receipt"), a shelf tag a price "seen on the shelf /
+  label". A price saved from a shop's website reads "Website price · indicative", with the website
+  and when it was checked: never an official or current price, and a "was" price on the page is the
+  shop's own claim.
 - Where the prices come from, and how far to trust them:
     Aziza            official retailer data: the weekly catalogue (about 400 products, the same in
                      every store) read from Aziza's own website, with its dates. "Official price" or
@@ -155,6 +202,9 @@ Prices — honest by design
                      not available online: Monoprix's website blocks automated reading, Géant's
                      terms forbid it, Ben Yaghlane's three online shops differ from store to store.
                      The app says so and uses only the prices you add.
+                     For these shops and Carrefour, the Android app can open the shop's website for you
+                     to browse; a price you save there yourself, one page at a time, is a "Website
+                     price · indicative" (see Shop websites).
     Local shops      souk, butcher, greengrocer, attar…: only the prices you enter by hand.
 - A website that refuses automated checks (a challenge or firewall page) is not asked again for 30
   minutes, and one that asks the app to slow down (too many requests) for as long as it asks; that
@@ -210,10 +260,11 @@ to a private storage bucket that only household members can read.
 4. PRIVACY
 ----------
 Data stays on the phone unless live sharing is set up (then: your own Supabase project, protected per
-household by row-level security). No analytics, no ads, no account anywhere else. The requests for
-prices and store lists carry no cookies; the Android app reads MG and Carrefour under its own name
-(TuniSmart/2.0, household shopping list), never pretending to be a browser. Each outside service and
-exactly what it receives:
+household by row-level security). No ads, no account anywhere else, and no analytics of the app's
+own — but the text recognition built into the Android app sends Google usage statistics (see below).
+The app's own requests for prices and store lists carry no cookies; the Android app reads MG and
+Carrefour under its own name (TuniSmart/2.0, household shopping list), never pretending to be a
+browser. Each outside service and exactly what it receives:
   search.openfoodfacts.org     what you type in "Add Items" (3 letters or more, after a short pause,
                                limited to products sold in Tunisia); the product name and brand for
                                photo search (automatic for list items without a photo, and "Find")
@@ -234,10 +285,25 @@ exactly what it receives:
   overpass-api.de              your home's area (its position rounded to about 1 km), only when you
                                tap "Find shops near home"; otherwise the shops come from the copy of
                                OpenStreetMap saved in the app and nothing is sent
+  Google (ML Kit, Android)     statistics on how the text recognition performs and is used, sent by
+                               Google's ML Kit library built into the app; never the photos or the
+                               text read from them
 Nothing else is sent to them: not your list as such, your prices, your spending or who you are.
 Aziza, MG, Carrefour and Open Prices can each be turned off in Settings → Online prices: nothing is
 then asked of that website (prices, flyer list, store list); its branch list then uses the copy read
 earlier or the OpenStreetMap copy saved in the app.
+Photos of receipts and price tags (Android app): the text is read on the phone by Google ML Kit,
+built into the app, so it works offline; the app never sends the photos or their text anywhere. ML
+Kit itself sends Google performance and usage statistics about the text recognition, not the photos
+(see the list above).
+The shop browser (Android app) is a browser that you drive. It connects the phone directly to the
+shop's website, like any browser: the site sees your connection (the phone's internet address) and
+the phone's usual browser identity (its Android WebView, which shows that the page is open inside an
+app), and the cookies it sets stay in the app (cookies of other sites are off); Android's Safe
+Browsing check against dangerous sites stays on, as in the phone's browser. The app reads a page only
+when you tap Save price, and only that page; what it finds goes to the review on this phone. It never
+gets around a site's checks or refusals: if a site shows a check, you pass it yourself as you would
+in any browser; if it refuses, the app does not try to get around it.
 Location: the phone's location is read only when you tap "Use my location" (Android may ask whether
 to allow approximate or precise location). The home is saved on the phone, rounded to about 10 m; it
 leaves the phone only as stated above (rounded to about 1 km, on that tap), in backups you save, and
@@ -255,6 +321,7 @@ open in your browser or maps app, which then receives the address or the branch'
 - Open Food Facts (product names, brands, sizes) and Open Prices (community prices): Open Database
   License (ODbL); product photos under CC BY-SA.
 - Leaflet 1.9.4 (the map), BSD-2-Clause: app/src/main/assets/vendor/leaflet/LICENSE.
+- Google ML Kit text recognition (built into the Android app), under Google's ML Kit terms.
 - Nunito Sans (SIL Open Font License 1.1) and the CC0 banner photo: see section 2.
 
 
@@ -264,17 +331,27 @@ app/src/main/assets/          the web app (no build step, no dependencies)
   js/engine/                  pure decision engine: units, parsing, prices & promotions, preferences,
                               inventory, basket optimiser, bulk, meals, budget, search and synonyms,
                               article matching, deals (promos.js), whole baskets (scenarios.js),
-                              trips (trip.js) (testable in Node)
+                              trips (trip.js), receipts and price tags read from their text
+                              (receipt.js) (testable in Node)
   js/data/  js/app/           IndexedDB store, seed data, sources of prices, household actions,
                               photos, suggestions, online price feeds (net.js, pricefeed.js,
-                              feeds/aziza, mg, carrefour, openprices), branches and places, location
+                              feeds/aziza, mg, carrefour, openprices), branches and places, location,
+                              text read from photos by the phone app (ocr.js), prices saved from
+                              shop websites (webprices.js)
   js/sync/                    Supabase sync (REST + realtime websocket, no SDK)
-  js/ui/                      screens and sheets, suggestions, map, branch picker, deals and ways
+  js/ui/                      screens and sheets, suggestions, map, branch picker, deals and ways,
+                              receipt and tag photos (scan.js), shop websites (webprices.js)
+  js/browse/extract.js        what Save price reads in a shop's page (run in the shop browser only)
   data/osm-shops-tn.json      the copy of OpenStreetMap shops (tools/osm-extract.js turns an Overpass
                               answer of tools/osm-shops-tn.overpassql into it)
   vendor/leaflet/             Leaflet 1.9.4, loaded the first time a map is shown
 app/src/main/java/…/MainActivity.java   WebView host: secure asset origin, camera/upload, insets,
-                              back button, share, backup export, one-time migration (assets/migrate.html)
+                              back button, share, backup export, one-time migration (assets/migrate.html),
+                              the bridge to the Java parts below
+  NativeFetcher.java          the Android app's requests to MG and Carrefour (under its own name)
+  PhotoText.java              text recognition of a photo on the phone (Google ML Kit, built in)
+  BrowseActivity.java         the shop browser with its Save price button
+  BrowseSaves.java            what Save price kept, until the web app takes it for review
 supabase/schema.sql           tables, row-level security, invite codes, merge function, storage policies
 legacy/index-v1.html          the first version, kept for reference (not bundled)
 
@@ -283,7 +360,10 @@ Tests (Node 18+, run from the project folder; the browser tests need Playwright 
                                                engine calculations, prices and promotions, preferences and
                                                the shop plan, stock, meals and cats, budget and savings,
                                                backup and photo sync, suggestions, price feeds (synthetic
-                                               answers in tests/fixtures/feeds), deals, trips and branches
+                                               answers in tests/fixtures/feeds), deals, trips and branches,
+                                               receipts and tags (synthetic text recognition answers in
+                                               tests/fixtures/ocr), saves from the shop browser, and the
+                                               phone app's Java code, read as text
   ES5 check                                    the assets are plain ES5 scripts for older WebViews: run
                                                es5-check.js (a review tool kept outside this repository) on
                                                app/src/main/assets; it must report 0 with ES5 syntax errors
@@ -292,9 +372,10 @@ Tests (Node 18+, run from the project folder; the browser tests need Playwright 
                                                Object.values/entries, padStart, Promise finally, flat)
   node tools/serve.js 18765                    static server for the browser checks, then:
   BASE=http://127.0.0.1:18765/ PW_DIR=<folder with node_modules/playwright> node tests/ui-all.js <screenshot folder>
-                                               runs ui-smoke.js and the five feature checks (ui-A1 suggestions,
+                                               runs ui-smoke.js and the seven feature checks (ui-A1 suggestions,
                                                ui-A2a price feeds, ui-A2b prices and sources, ui-B branches,
-                                               map and trips, ui-C deals and ways), one browser at a time,
+                                               map and trips, ui-C deals and ways, ui-D receipt and tag photos,
+                                               ui-E shop websites), one browser at a time,
                                                and prints one total. Each can also run alone (same BASE and
                                                PW_DIR; ONLY=smoke,B runs only those). Fully offline: every outside
                                                host gets a synthetic answer (tests/fixtures/ui-mocks.js) and

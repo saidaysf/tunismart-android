@@ -234,19 +234,24 @@
       default: return 'could not be checked' + tried + ' — try again later';
     }
   }
-  /** Per-retailer lines ("Monoprix: no price online — add one you saw", "MG: not found on mg.tn · checked 2 h ago"). */
+  /** Per-retailer lines ("Monoprix: no price online — add one you saw", "MG: not found on mg.tn · checked 2 h ago").
+      (integration) With the phone app's shop browser, a shop with no price online offers its website in the app instead:
+      { text, site } (site: the TS.webprices.SITES entry). */
   function feedLines(pid, ins, now) {
-    var PF = TS.pricefeed, list = sourcesList();
+    var PF = TS.pricefeed, list = sourcesList(), W = TS.webprices;
     if (!list.length) return [];
     var states = PF && PF.stateFor ? guard(function () { return PF.stateFor(pid); }, {}) : {}, priced = {}, lines = [];
+    var browse = !!(W && W.SITES && TS.webpricesUI) && guard(function () { return W.available(); }, false);
     ins.accepted.concat(ins.rejected).forEach(function (r) { priced[r.offer.sellerId] = true; });
     list.forEach(function (s) {
       if (!s || !s.id) return;
       var seller = S.get('sellers', s.id), st = s.feed ? states[s.feed] : null;
       // a chain this household does not have (or removed: its prices are not read), or one hidden from plans and never checked
       if (!seller || (seller.disabled && !st)) return;
-      var t = feedStateText(s, st, !!priced[s.id], now);
-      if (t) lines.push((s.name || (seller && seller.name) || s.id) + ': ' + t);
+      var t = feedStateText(s, st, !!priced[s.id], now), name = s.name || (seller && seller.name) || s.id;
+      var site = browse && t === 'no price online — add one you saw' ? W.SITES.filter(function (x) { return x.id === s.id; })[0] : null;
+      if (site) lines.push({ text: name + ': no price online — save one from its website, or add one you saw', site: site });
+      else if (t) lines.push(name + ': ' + t);
     });
     return lines;
   }
@@ -347,7 +352,9 @@
         rows.map(function (x) { return sourceRow(x, base, now); }).join('') + ups.map(function (x) { return upcomingRow(x, now); }).join('');
     }
     h += bestVerdict(ins, E.convenientId(S.snapshot())) + promo;
-    if (lines.length) h += '<div class="src-states">' + lines.map(function (t) { return '<p>' + esc(t) + '</p>'; }).join('') + '</div>';
+    if (lines.length) h += '<div class="src-states">' + lines.map(function (t) {
+      return typeof t === 'string' ? '<p>' + esc(t) + '</p>' : '<p>' + esc(t.text) + ' <button type="button" class="linkbtn" data-action="wp-open" data-site="' + esc(t.site.id) + '" data-pid="' + esc(p.id) + '">Open ' + esc(t.site.name) + ' in the app</button></p>';
+    }).join('') + '</div>';
     h += '<div class="btns">' + (canCheck ? '<button class="btn soft small" data-action="feed-check" data-pid="' + esc(p.id) + '"' + (checking[p.id] ? ' disabled' : '') + '>' + icon('search') + (checking[p.id] ? 'Checking prices…' : 'Check prices now') + '</button>' : '') +
       '<button class="btn soft small" data-action="add-price" data-pid="' + esc(p.id) + '"' + (it ? ' data-id="' + esc(it.id) + '"' : '') + '>' + icon('plus') + 'Add a price you saw</button></div>';
     if (canWatch) h += '<label class="check-row"><input type="checkbox" data-change="feed-watch" data-id="' + esc(p.id) + '"' + (p.watchPromos ? ' checked' : '') + '> Watch promotions for this product</label>' +
@@ -388,7 +395,9 @@
     var q = encodeURIComponent(name);
     var links = [['Web', 'https://www.google.com/search?q=' + q + '+prix+Tunisie'], ['carrefour.tn', 'https://www.google.com/search?q=site%3Acarrefour.tn+' + q], ['monoprix.tn', 'https://www.google.com/search?q=site%3Amonoprix.tn+' + q]];
     return '<div class="chips">' + links.map(function (l) { return '<button type="button" data-action="ext-link" data-url="' + esc(l[1]) + '">' + esc(l[0]) + ' ↗</button>'; }).join('') + '</div>' +
-      '<p class="small muted" style="margin:6px 0 0">Opens your browser. An online price is not confirmed for your local shop — record it as “Estimate” unless you saw it on the shelf.</p>';
+      '<p class="small muted" style="margin:6px 0 0">Opens your browser. An online price is not confirmed for your local shop — record it as “Estimate” unless you saw it on the shelf.</p>' +
+      // the shop's website in the app's own browser (Save price on a product page, reviewed before it is saved): phone app only
+      guard(function () { return TS.webpricesUI ? TS.webpricesUI.chips(name) : ''; }, '');
   }
 
   function productSheetHtml(productId, itemId) {
@@ -815,7 +824,10 @@
     var src0 = rec && rec.source ? rec.source : 'verified';
     // A price read online keeps its source only while it says what the shop published (ticking "We qualify", a note…).
     var readOnline = !!(rec && TS.prices.isFeedSource(rec.source));
-    var h = '<form data-form="price-add" data-id="' + esc(p.id) + '"' + (it ? ' data-item="' + esc(it.id) + '"' : '') + (rec ? ' data-rec="' + esc(rec.id) + '"' : '') + '>' +
+    // (track U) "Read the price tag" (TS.scan): a photo of the shelf tag fills in this form for a new price, marked, to check.
+    // Only when the phone app reads photos; nothing otherwise.
+    var tagBox = !rec && TS.scan && TS.scan.tagBox ? guard(function () { return TS.scan.tagBox(p.id); }, '') : '';
+    var h = tagBox + '<form data-form="price-add" data-id="' + esc(p.id) + '"' + (it ? ' data-item="' + esc(it.id) + '"' : '') + (rec ? ' data-rec="' + esc(rec.id) + '"' : '') + '>' +
       field('Shop', '<select class="input" name="sellerId" data-change="seller-pick">' + sellers.map(function (s) { return opt(s.id, s.name, defSeller); }).join('') +
         (rec && !sellers.some(function (s) { return s.id === rec.sellerId; }) ? opt(rec.sellerId, 'Unknown shop', defSeller) : '') + opt('__new', '+ Another shop…', '') + '</select>') +
       // A local shop (greengrocer, butcher, souk…) is created here with its type and, if wanted, where it is.
@@ -1014,6 +1026,9 @@
     var hh = S.household();
     // Which lines, their planned quantity and amount and the Pluxee split per shop come from the engine; this lays them out.
     var draft = TS.budget.tripDraft(plan);
+    // (track U) "Scan receipt" for each shop and the other items (TS.scan): the amounts are read from a photo of the receipt
+    // and filled in, marked, for the household to check. Only when the phone app reads photos; nothing otherwise.
+    var scan = TS.scan && TS.scan.tripParts ? guard(function () { return TS.scan.tripParts(draft); }, null) : null;
     function qtyField(x) {
       // Pieces on the list read as units, also when they are recorded as packs (no sized price).
       var unit = x.unit === 'kg' ? 'kg' : x.unit === 'l' ? 'L' : (x.unit === 'unit' || x.base === 'unit') && x.per === 1 ? 'units' : x.base === 'pack' ? 'packs' : '× ' + UNITS.fmtBase(x.per, x.base);
@@ -1027,7 +1042,7 @@
     var h = '<form data-form="finish">';
     h += '<p class="small muted" style="margin-top:0">' + (draft.anyDone ? 'Recording the items you ticked.' : 'Nothing was ticked, so every item in the plan is included — untick what you did not buy.') + ' Correct the quantity and the amount from your receipt; what you type is recorded as the price paid.</p>';
     draft.stops.forEach(function (st, si) {
-      h += '<div class="stop"><div class="stop-head"><span class="stop-num">' + (si + 1) + '</span><div><b>' + esc(st.seller ? st.seller.name : 'Shop') + '</b></div></div>';
+      h += '<div class="stop"><div class="stop-head"><span class="stop-num">' + (si + 1) + '</span><div><b>' + esc(st.seller ? st.seller.name : 'Shop') + '</b></div></div>' + (scan ? scan.box(si) : '');
       st.lines.forEach(function (x) {
         // Brand and the planned unit price (the quantity is the field).
         var l = x.planLine, o = l.offer, meta = [], perUse = !!(o.uses && l.need && l.need.base === o.uses.base), known = l.unitCost !== undefined && l.unitCost !== null;
@@ -1039,7 +1054,7 @@
       h += '<div class="grid2" style="padding:8px 14px">' + field('Paid with Pluxee', num('plux_' + st.sellerId, st.pluxee || 0)) + field('Paid by card', num('card_' + st.sellerId, 0)) + '</div></div>';
     });
     if (draft.others.length) {
-      h += '<div class="stop"><div class="stop-head"><span class="stop-num">+</span><div><b>Other items</b><small>enter what you paid</small></div></div>';
+      h += '<div class="stop"><div class="stop-head"><span class="stop-num">+</span><div><b>Other items</b><small>enter what you paid</small></div></div>' + (scan ? scan.box('other') : '');
       draft.others.forEach(function (x) { h += row(x, '', ''); });
       h += '<div style="padding:8px 14px">' + field('Bought at', '<select class="input" name="otherSeller">' + sellersSorted().map(function (s) { return opt(s.id, s.name, draft.stops[0] ? draft.stops[0].sellerId : hh.convenientSellerId); }).join('') + '</select>') + '</div></div>';
     }
@@ -1091,6 +1106,8 @@
   function openHistory() {
     var trips = V.tripsOf(S.all('purchases'));
     var h = trips.length ? '' : '<div class="empty"><b>No trips yet</b>Finished shopping trips appear here with what you paid and saved.</div>';
+    // (track U) "Scan a receipt": the prices on a receipt photo, saved after review (TS.scan; only when the phone app reads photos)
+    if (TS.scan && TS.scan.historyEntry) h = guard(function () { return TS.scan.historyEntry(); }, '') + h;
     var byMonth = U.groupBy(trips, function (t) { return U.monthKey(t.date); });
     Object.keys(byMonth).sort().reverse().forEach(function (m) {
       var ts = byMonth[m], approx = ts.some(function (t) { return t.unconfirmed > 0.005; });
@@ -1163,6 +1180,8 @@
       '<div class="btns">' + (done ? '<button class="btn quiet" data-action="clear-bought">Clear ' + done + ' bought</button>' : '') +
       '<button class="btn quiet" data-action="open-lists">Switch list</button></div>' +
       '<div class="section-title">Bring in a list</div><form data-form="import-code"><textarea class="input" name="code" rows="3"' + (code !== null ? ' data-kept' : '') + ' placeholder="Paste a TUNISMART1:… share code from the old app, or any list (one item per line)">' + esc(code || '') + '</textarea><button class="btn soft full" style="margin-top:8px" type="submit">Add to this list</button></form>' +
+      // (track U) the prices of a receipt photo (TS.scan; only when the phone app reads photos)
+      (TS.scan && TS.scan.menuEntry ? guard(function () { return TS.scan.menuEntry(); }, '') : '') +
       '<div class="btns"><button class="btn quiet" data-action="open-settings">' + icon('gear') + 'Settings</button>' + (S.all('lists').length > 1 && l ? '<button class="btn danger" data-action="list-delete" data-id="' + esc(l.id) + '">Delete list</button>' : '') + '</div>';
   }
   // Rendered (not a snapshot) so the Clear count follows the list: gone once cleared, back after Undo.
@@ -1237,7 +1256,8 @@
         (links ? '<span class="pmeta">' + links + '</span>' : '') + '</div>' +
         (canSwitch ? '<label class="check-row src-toggle"><input type="checkbox" data-change="feed-enable" data-feed="' + esc(s.feed) + '"' + (on ? ' checked' : '') + '> Read</label>' : '') + '</div>';
     });
-    return h + '</div>';
+    // Shop websites: a shop's website opened in the app, prices saved from its pages (phone app only)
+    return h + guard(function () { return TS.webpricesUI ? TS.webpricesUI.settingsHtml() : ''; }, '') + '</div>';
   }
   UI.onChange('feed-enable', function (el) {
     var PF = TS.pricefeed, feed = el.getAttribute('data-feed'), on = !!el.checked;

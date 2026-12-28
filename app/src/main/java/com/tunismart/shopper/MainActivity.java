@@ -13,11 +13,13 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.view.ViewGroup;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -50,7 +52,8 @@ import java.util.Locale;
  * TuniSmart host activity: a full-screen WebView serving the bundled web app from a secure origin
  * (https://appassets.androidplatform.net), with camera/upload for product photos, edge-to-edge insets,
  * the system back button routed to the web app, a one-time migration of the previous version's data,
- * native reading of a few allowlisted retailer sources (NativeFetcher), location on request and map links.
+ * native reading of a few allowlisted retailer sources (NativeFetcher), location on request and map links,
+ * on-device reading of the text on a photo (PhotoText) and the in-app shop browser with Save price (BrowseActivity).
  */
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://appassets.androidplatform.net/assets/index.html";
@@ -72,6 +75,10 @@ public class MainActivity extends Activity {
     /** True while the main frame shows our own page: set on the UI thread, read on the bridge thread. */
     private volatile boolean appPage;
     private volatile NativeFetcher fetcher;
+    private volatile PhotoText photoText;
+    /** In front (between onResume and onPause), and when the page's renderer was last lost (UI thread only). */
+    private boolean resumed;
+    private static long rendererLostAt;
     /** The page's location request waiting for the Android permission answer (UI thread only). */
     private String geoOrigin;
     private GeolocationPermissions.Callback geoCallback;
@@ -125,6 +132,7 @@ public class MainActivity extends Activity {
         if (agent != null && !agent.contains("TuniSmart/")) s.setUserAgentString(agent + " TuniSmart/2.0");
 
         fetcher = new NativeFetcher(this::deliverScript, FETCH_AGENT);
+        photoText = new PhotoText(this::deliverScript);
         assetLoader = new WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
             .build();
@@ -156,6 +164,27 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageFinished(WebView view, String url) { sendInsets(); }
+
+            /**
+             * The renderer is gone (API 26+: crashed, or stopped for memory). The shop browser's page shares it, so a
+             * crash there lands here too: drop this WebView and rebuild the activity (now, or when it comes back to
+             * the front) instead of letting Android close the app. A second loss within a minute in front is left
+             * to Android, as before, so a page that keeps crashing never reloads in a loop.
+             */
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                long now = SystemClock.elapsedRealtime();
+                if (resumed && rendererLostAt != 0 && now - rendererLostAt < 60000) return false;
+                rendererLostAt = now;
+                appPage = false;
+                if (view == webView) {
+                    root.removeView(view);
+                    view.destroy();
+                    webView = null;
+                }
+                if (resumed) recreate();
+                return true;
+            }
         });
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -206,7 +235,7 @@ public class MainActivity extends Activity {
         try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); } catch (ActivityNotFoundException ignored) { }
     }
 
-    /** A NativeFetcher answer (built on its worker thread) runs in the page; WebView methods need the UI thread. */
+    /** A NativeFetcher or PhotoText answer (built on its worker thread) runs in the page; WebView methods need the UI thread. */
     private void deliverScript(final String script) {
         runOnUiThread(() -> { if (webView != null && appPage) webView.evaluateJavascript(script, null); });
     }
@@ -338,7 +367,19 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (webView != null) webView.evaluateJavascript("window.TuniSmartApp&&TuniSmartApp.onResume()", null);
+        resumed = true;
+        // The renderer was lost while the app was not in front (onRenderProcessGone): start again with a fresh page.
+        if (webView == null) {
+            recreate();
+            return;
+        }
+        webView.evaluateJavascript("window.TuniSmartApp&&TuniSmartApp.onResume()", null);
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        super.onPause();
     }
 
     @Override
@@ -353,6 +394,9 @@ public class MainActivity extends Activity {
         NativeFetcher f = fetcher;
         fetcher = null;
         if (f != null) f.shutdown();
+        PhotoText p = photoText;
+        photoText = null;
+        if (p != null) p.shutdown();                               // closes the text recognizer
         geoCallback = null;
         geoOrigin = null;
         if (webView != null) { root.removeView(webView); webView.destroy(); webView = null; }
@@ -510,6 +554,44 @@ public class MainActivity extends Activity {
                 });
             } catch (Throwable ignored) {
                 // nothing more to do
+            }
+        }
+
+        /**
+         * Reads the text on a photo (JPEG or PNG as base64, upright) on the phone (PhotoText). Answers at once: "queued"
+         * (the result comes later through TS.bridge._done) or not_app_page, bad_request, too_large, busy or error.
+         */
+        @JavascriptInterface
+        public String recognizeText(String requestId, String imageBase64) {
+            try {
+                if (!appPage) return "not_app_page";
+                PhotoText p = photoText;
+                if (p == null) return "error";
+                return p.submit(requestId, imageBase64);
+            } catch (Throwable t) {
+                return "error";
+            }
+        }
+
+        /** Opens the in-app shop browser at an https address: "opened", "bad_url", "not_app_page" or "error". */
+        @JavascriptInterface
+        public String openShopBrowser(String url, String title) {
+            try {
+                if (!appPage) return "not_app_page";
+                return BrowseActivity.open(MainActivity.this, url, title);
+            } catch (Throwable t) {
+                return "error";
+            }
+        }
+
+        /** The pages saved in the shop browser since the last call, as a JSON array, then forgotten ("[]" when none). */
+        @JavascriptInterface
+        public String takeBrowseSaves() {
+            try {
+                if (!appPage) return "[]";
+                return BrowseSaves.take(MainActivity.this);
+            } catch (Throwable t) {
+                return "[]";
             }
         }
     }

@@ -523,7 +523,8 @@
       if (product.barcode) kept[String(product.barcode)] = 1;
       byProduct[pid].forEach(function (r) {
         var key = r.feed + '|' + r.sku, art = articles[key];
-        var auto = !!r.feed && AUTO_SOURCES[r.source] === 1 && !r.editedAt && !r.picked && !picks[pid + '|' + key];
+        // a price saved from a web page (feed 'page') was matched and confirmed by the household: never re-checked here
+        var auto = !!r.feed && r.feed !== 'page' && AUTO_SOURCES[r.source] === 1 && !r.editedAt && !r.picked && !picks[pid + '|' + key];
         if (auto && r.source === 'community') { community.push(r); return; }
         if (auto && (art || r.title)) {
           if (!has(sure, key)) sure[key] = mt.sure(product, articleOf(r, art));

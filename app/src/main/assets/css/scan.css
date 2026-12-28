@@ -1,0 +1,66 @@
+/* TuniSmart — track U: reading receipts and price tags from photos (Finish trip, "Scan a receipt", the price form).
+   Reuses the app's variables and classes (.btn .btns .chip .field .input .card .grid2 .linkbtn); only what they lack is here.
+   Light and dark come from the variables of app.css; nothing is wider than the sheet at 320-360 px. */
+
+/* The button and what it does: under a shop's name in Finish trip, and at the top of the price form */
+.scan-trip { border-bottom: 1px solid var(--line); }
+.scan-bar { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; padding: 8px 14px; }
+.scan-bar .small { flex: 1 1 140px; min-width: 0; line-height: 1.35; }
+.scan-bar > .btn { flex: none; white-space: nowrap; }
+.scan-tag { margin: 0 0 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface2); }
+.scan-tag .scan-bar { padding: 8px 10px; }
+.scan-choose { padding: 0 14px 10px; }
+.scan-tag .scan-choose { padding: 0 10px 10px; }
+.scan-choose p { margin: 0; }
+.scan-choose .btns { margin-top: 6px; }
+.scan-out { padding: 0 14px 10px; }
+.scan-tag .scan-out { padding: 0 10px 10px; }
+.scan-out:empty { display: none; }
+
+/* Reading a photo: a small spinner and the words */
+.scan-busy { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; color: var(--text2); padding: 6px 0; }
+.scan-spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--faint); border-top-color: var(--green); animation: scanspin .8s linear infinite; flex: none; }
+@keyframes scanspin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .scan-spin { animation-duration: 2.4s; } }
+.scan-msg { font-size: 12.5px; font-weight: 600; color: var(--text2); padding: 8px 10px; border-radius: 10px; background: var(--surface2); border: 1px solid var(--line); line-height: 1.45; overflow-wrap: anywhere; }
+.scan-msg.warn { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
+
+/* What a receipt filled in, or what a tag said */
+.scan-sum { font-size: 12.5px; color: var(--text2); line-height: 1.5; padding: 10px 12px; border-radius: 12px; background: var(--green-soft); overflow-wrap: anywhere; }
+.scan-sum b { display: block; color: var(--text); font-weight: 800; }
+.scan-sum p { margin: 4px 0 0; }
+.scan-sum .btns { margin-top: 8px; }
+.scan-sum .btn.quiet { background: var(--surface); }
+.scan-sum .linkbtn { padding: 0; font-size: 12.5px; }
+.scan-warn { color: var(--warn); font-weight: 700; }
+
+/* A field filled in from a photo, until the household changes it */
+.input.scan-filled { border-color: var(--green); background: var(--green-soft); }
+.check-row input.scan-filled { outline: 2px solid var(--green); outline-offset: 2px; }
+.pline .pmeta .scan-chip { margin-left: 2px; vertical-align: 1px; }
+
+/* The receipt review */
+.scan-note { font-size: 12.5px; font-weight: 700; color: var(--text2); background: var(--surface2); border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px; margin: 0 0 12px; line-height: 1.45; }
+.scan-meta { margin: -4px 0 8px; }
+.scan-rows { margin-bottom: 12px; }
+.scan-row { border-top: 1px solid var(--line); padding: 10px 0; }
+.scan-row-top { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 700; }
+.scan-row-top input { width: 22px; height: 22px; accent-color: var(--green); flex: none; margin: 0; }
+.scan-row-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.scan-row-top b { white-space: nowrap; }
+.scan-row-meta { margin: 4px 0 6px 32px; display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; overflow-wrap: anywhere; }
+.scan-row-meta .chip { white-space: normal; }
+.scan-row select.input { display: block; margin-left: 32px; width: calc(100% - 32px); }
+.scan-row-nums { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0 0 32px; }
+.scan-row-nums label { display: block; font-size: 11px; font-weight: 800; color: var(--muted); min-width: 0; }
+.scan-row-nums .input { margin-top: 3px; }
+
+/* Where to start: History and List options */
+.scan-entry { display: flex; align-items: center; gap: 10px; }
+.scan-entry-text { flex: 1; min-width: 0; }
+.scan-entry-text b { display: block; font-size: 14px; }
+.scan-entry-text span { display: block; font-size: 12px; color: var(--muted); font-weight: 600; line-height: 1.4; }
+.scan-entry .btn { flex: none; }
+.scan-intro p { margin: 0 0 10px; line-height: 1.5; }
+.scan-intro .btns { margin: 0 0 10px; }
+.scan-intro .scan-out { padding: 0; }
