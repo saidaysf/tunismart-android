@@ -4,17 +4,22 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.PixelCopy;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.GeolocationPermissions;
@@ -67,6 +72,11 @@ public class BrowseActivity extends Activity {
     static final String NOTHING_FOUND = "No price found on this page. Open a product's own page and tap Save again.";
     static final String READ_FAILED = "Couldn't read this page. Try again.";
     static final String STORE_FAILED = "Couldn't save the price. Try again.";
+    /** (28/12) A page whose data has no price (a flyer is a picture): its picture is read instead. */
+    static final String READING_PICTURE = "No price data on this page \u2014 reading what is on the screen\u2026";
+    static final String PICTURE_FAILED = "Couldn't read what is on the screen. Try again.";
+    static final String PICTURE_NONE = "No text was read on the screen. Zoom in on the prices and tap Save again.";
+    static final long PICTURE_TIMEOUT_MS = 30000;
     private static final String PREFS = "tunismart";
     private static final String STATE_COUNT = "browseSavedCount";
 
@@ -88,6 +98,8 @@ public class BrowseActivity extends Activity {
     private boolean saving, closeWhenSaved;
     private int saveSeq, savedCount;
     private Runnable saveTimeout;
+    /** Reads the text on the screen when a page's data has no price (made on the first such Save, closed on destroy). */
+    private PhotoText photoText;
 
     // ------------------------------------------------------------------ opening (MainActivity's bridge thread)
 
@@ -219,6 +231,9 @@ public class BrowseActivity extends Activity {
         closeWhenSaved = false;
         if (saveButton != null && saveTimeout != null) saveButton.removeCallbacks(saveTimeout);
         saveTimeout = null;
+        PhotoText p = photoText;
+        photoText = null;
+        if (p != null) p.shutdown();                               // closes its text recognizer
         dropWebView();
         super.onDestroy();
     }
@@ -375,6 +390,8 @@ public class BrowseActivity extends Activity {
         if (saveButton != null && saveTimeout != null) saveButton.removeCallbacks(saveTimeout);
         saveTimeout = null;
         String message = answered ? store(value, pageUrl, pageTitle) : READ_FAILED;
+        // (28/12) no price in the page's data (a flyer, a catalogue page): what is on the screen is read instead
+        if (NOTHING_FOUND.equals(message) && readPicture(pageUrl, pageTitle)) return;
         updateSaveButton();
         toast(message);
         if (closeWhenSaved) {
@@ -398,6 +415,116 @@ public class BrowseActivity extends Activity {
             if (name.length() > 60) name = BrowseSaves.text(name, 59) + "\u2026";
             double price = item == null ? 0 : item.optDouble("price", 0);
             return "Saved: " + (name.isEmpty() ? "" : name + " \u00b7 ") + String.format(Locale.US, "%.3f", price) + " DT";
+        } catch (Throwable t) {
+            return STORE_FAILED;
+        }
+    }
+
+    // ------------------------------------------------------------------ (28/12) Save on a page that is a picture
+
+    /** The end of a copy of the screen: true when the bitmap holds the page. */
+    interface ShotDone { void done(boolean ok); }
+
+    /**
+     * Reads the page as it is shown (its pixels, with the phone's text recognition, PhotoText) when its data has no price.
+     * Only on a Save tap, and only what is on the screen. false when it cannot start (then the usual "No price found").
+     */
+    private boolean readPicture(final String pageUrl, final String pageTitle) {
+        final WebView w = webView;
+        if (w == null || saveButton == null || w.getWidth() <= 0 || w.getHeight() <= 0) return false;
+        final Bitmap shot = newShot(w);
+        if (shot == null) return false;
+        if (photoText == null) photoText = new PhotoText(script -> {
+            // answers for the app's own page only: none come here
+        });
+        saving = true;
+        final int seq = ++saveSeq;
+        updateSaveButton();
+        toast(READING_PICTURE);
+        saveTimeout = () -> pictureDone(seq, PICTURE_FAILED);
+        saveButton.postDelayed(saveTimeout, PICTURE_TIMEOUT_MS);
+        capture(w, shot, ok -> {
+            if (seq != saveSeq || !saving || photoText == null || !ok) {
+                shot.recycle();
+                pictureDone(seq, NOTHING_FOUND);
+                return;
+            }
+            String queued = photoText.submitBitmap(shot, (body, error) -> runOnUiThread(() -> {
+                if (seq != saveSeq || !saving) return;              // closed, timed out, or another tap since
+                pictureDone(seq, body == null ? PICTURE_FAILED : storePicture(body, pageUrl, pageTitle));
+            }));
+            if (!"queued".equals(queued)) {
+                shot.recycle();
+                pictureDone(seq, PICTURE_FAILED);
+            }
+        });
+        return true;
+    }
+
+    /** A bitmap the size of the view, or null (no memory for it). */
+    private static Bitmap newShot(View v) {
+        try {
+            return Bitmap.createBitmap(v.getWidth(), v.getHeight(), Bitmap.Config.ARGB_8888);
+        } catch (OutOfMemoryError | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** Copies the WebView's pixels into shot: from the window on Android 8+ (what is really on the screen), else by drawing
+        the view. done() runs on the UI thread. */
+    private void capture(final WebView w, final Bitmap shot, final ShotDone done) {
+        if (Build.VERSION.SDK_INT >= 26 && copyWindow(w, shot, done)) return;
+        done.done(drawInto(w, shot));
+    }
+
+    /** Android 8+ only (the caller checks): PixelCopy of the WebView's part of the window. false when it cannot start. */
+    private boolean copyWindow(final WebView w, final Bitmap shot, final ShotDone done) {
+        try {
+            int[] at = new int[2];
+            w.getLocationInWindow(at);
+            Rect src = new Rect(at[0], at[1], at[0] + shot.getWidth(), at[1] + shot.getHeight());
+            if (Build.VERSION.SDK_INT >= 26) PixelCopy.request(getWindow(), src, shot, result -> done.done(result == PixelCopy.SUCCESS || drawInto(w, shot)), new Handler(Looper.getMainLooper()));
+            else return false;
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** The view drawn into the bitmap (Android 6 and 7, or when the copy of the window failed). */
+    private static boolean drawInto(View v, Bitmap shot) {
+        try {
+            v.draw(new Canvas(shot));
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** The end of a picture read: as saveDone ends (one answer per tap, a close waiting for it). */
+    private void pictureDone(int seq, String message) {
+        if (seq != saveSeq || !saving) return;
+        saving = false;
+        if (saveButton != null && saveTimeout != null) saveButton.removeCallbacks(saveTimeout);
+        saveTimeout = null;
+        updateSaveButton();
+        toast(message);
+        if (closeWhenSaved) {
+            closeWhenSaved = false;
+            finish();
+        }
+    }
+
+    /** Stores the text read on the screen (BrowseSaves.pictureEntry, written with commit()) and says what was read. */
+    private String storePicture(String body, String pageUrl, String pageTitle) {
+        try {
+            JSONObject pic = new JSONObject(body);
+            JSONArray lines = pic.optJSONArray("lines");
+            int n = lines == null ? 0 : lines.length();
+            if (n == 0) return PICTURE_NONE;
+            if (!BrowseSaves.append(this, BrowseSaves.pictureEntry(pageUrl, pageTitle, pic))) return STORE_FAILED;
+            savedCount++;
+            return "Read what is on the screen (" + n + " lines): check its prices in TuniSmart";
         } catch (Throwable t) {
             return STORE_FAILED;
         }

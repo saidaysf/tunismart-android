@@ -55,7 +55,7 @@
   }
   function tagChips(d) {
     var out = [];
-    if (!d.onList) out.push('watched');
+    if (!d.onList) out.push(d.lowAtHome ? 'low at home' : 'watched');
     if (d.kind === 'conditional' && d.loyalty) out.push(d.met ? 'with ' + d.loyalty : 'needs ' + d.loyalty);
     (d.tags || []).forEach(function (t) { if (t !== 'card') out.push(t); });
     if (d.days && TS.promos && TS.promos.daysText) out.push(TS.promos.daysText({ days: d.days }));
@@ -71,7 +71,9 @@
     var sure = d.firm !== undefined ? !!d.firm : !!(d.status && d.status.current);
     return '<div class="deal"><span class="deal-rank">' + (i + 1) + '</span><div class="deal-body">' + titleBtn(d, m) +
       '<p>' + esc(d.text) + '</p>' + (d.verdict === 'weak' && d.reason ? '<p class="muted">' + esc(d.reason) + '</p>' : '') +
-      '<div class="chips">' + sourceChip(d, m) + validityChip(d) + tagChips(d) + '<span class="chip green">save ' + (sure ? '' : '≈ ') + dt2(d.saving) + '</span></div></div></div>';
+      '<div class="chips">' + sourceChip(d, m) + validityChip(d) + tagChips(d) + '<span class="chip green">save ' + (sure ? '' : '≈ ') + dt2(d.saving) + '</span></div>' +
+      // (28/12) running low at home and not on the list: added in one tap
+      (d.lowAtHome && !d.onList ? '<div class="btns"><button class="btn soft small" data-action="tip-add" data-id="' + esc(d.productId) + '">Add to list</button></div>' : '') + '</div></div>';
   }
   /** A promotion not counted (fake, not needed, card not confirmed, not started): with the reason. */
   function dimRow(d, mark, m) {
@@ -118,7 +120,7 @@
     var ev = TS.promos.evaluate(s, plan.listId, { plan: plan, upcoming: upcomingSource() });
     if (!ev || (!ev.deals.length && !ev.ignored.length && !ev.upcoming.length)) return '';
     var m = sellersOf(s), checked = checkedText(ev.checkedAt);
-    var h = '<div class="card deals"><div class="row between"><b>Deals for your list</b>' + (checked ? '<span class="small muted">' + esc(checked) + '</span>' : '') + '</div>' +
+    var h = '<div class="card deals"><div class="row between"><b>' + (ev.deals.concat(ev.ignored).some(function (d) { return d.lowAtHome; }) ? 'Deals for your list and your stock' : 'Deals for your list') + '</b>' + (checked ? '<span class="small muted">' + esc(checked) + '</span>' : '') + '</div>' +
       // (the order of TS.promos: the money saved, weighed as spec §4 asks — promos.scoreOf)
       '<p class="small muted deal-intro">' + (ev.deals.length ? plural(ev.watched, 'item') + ' checked against the prices of ' + plural(ev.shops, 'shop') +
         '. Ranked by money saved, weighed by the discount, essentials, your list, other deals at the same shop, expiry and how sure the saving is.'

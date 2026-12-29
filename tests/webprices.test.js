@@ -365,3 +365,62 @@ test('S13: Save keeps the prices the review did not show waiting; Undo brings ba
   assert.equal(again.pending.length, 2);
   assert.equal(W.pendingCount(), 0);
 });
+
+// ---------- (29/12) flyer pages read from their picture ----------
+const { build: buildOcr } = require('./fixtures/ocr/build.js');
+const { FLYERS } = require('./fixtures/ocr/flyers.js');
+/** What the shop browser saves when a page's data has no price: the text read on the screen (BrowseSaves.pictureEntry). */
+function pictureSave(pageUrl, spec) {
+  const body = buildOcr(spec);
+  return { savedAt: new Date().toISOString(), pageUrl, pageTitle: 'Flyer', picture: { w: body.w, h: body.h, lines: body.lines.map((l) => ({ text: l.text, k: l.k, b: l.b, p: l.p })) } };
+}
+
+test('FL1: a flyer page read in the shop browser comes back as promotions to review, at the shop named on it, prices to check', async () => {
+  await phone();
+  const oil = product('Huile de tournesol', { packQty: 1, packUnit: 'l' });
+  assert.equal(W.open('https://view.publitas.com/carrefour-tunisie/flyer/page/2', { site: 'carrefour', validFrom: '2026-12-24', validTo: '2027-01-05' }), 'opened');
+  phoneApp.saves = [pictureSave('https://view.publitas.com/carrefour-tunisie/flyer/page/2', FLYERS['grid-six'].spec)];
+  const saves = W.take();
+  assert.equal(saves.length, 1);
+  assert.equal(saves[0].picture, true);
+  assert.equal(saves[0].items.length, 6);
+  assert.ok(saves[0].items.every((i) => i.method === 'photo'));
+  assert.equal(saves[0].chain, 'carrefour', 'the chain printed on the page');
+  assert.deepEqual(saves[0].ctx && saves[0].ctx.site, 'carrefour');
+  W.addPending(saves);
+  const rows = W.rows(W.pending());
+  const r = rows.filter((x) => x.productId === oil.id)[0];
+  assert.ok(r, rows.map((x) => x.name + ':' + x.productId).join(' | '));
+  assert.deepEqual([r.picture, r.sellerId || (r.newShop && r.newShop.chain), r.price, r.oldPrice], [true, 'carrefour', 4.95, 6.6]);
+  assert.ok(r.validTo, 'the flyer\'s dates go with it');
+  // the person corrects the price read (4.950 → 4.590) and saves
+  const res = W.save([{ key: r.key, productId: oil.id, sellerId: r.sellerId || '', size: r.sizeText, price: '4,590', oldPrice: '6.600' }], W.pending());
+  assert.equal(res.saved, 1);
+  const rec = S.get('prices', res.records[0]);
+  assert.deepEqual([rec.price, rec.sellerId, rec.source, rec.feed, rec.indicative], [4.59, 'carrefour', 'online', 'page', true]);
+  assert.deepEqual([rec.promo.kind, rec.promo.refPrice, rec.promo.expires], ['discount', 6.6, rec.validTo]);
+  assert.match(rec.note, /^Read from a flyer page/);
+  // a price emptied in the review is not saved
+  W.addPending(saves);
+  const r2 = W.rows(W.pending()).filter((x) => x.productId === oil.id)[0];
+  const res2 = W.save([{ key: r2.key, productId: oil.id, sellerId: r2.sellerId || '', size: '', price: '' }], W.pending());
+  assert.equal(res2.saved, 0);
+});
+
+test('FL2: a flyer photo (TS.scan) waits for review the same way; its dates and conditions are kept; a picture with no price is said', async () => {
+  await phone();
+  const n = W.addPictureSave({ items: [{ name: 'Lait demi-écrémé Exemple 1L', price: 1.29, oldPrice: 1.45, condition: 'avec la carte fidélité' }, { name: 'Tomates', price: 1.2, loose: true }, { name: '', price: 3 }],
+    validFrom: '2026-12-24', validTo: '2027-01-05', shop: { chain: 'aziza' } });
+  assert.equal(n, 2, 'a line without a name is not kept');
+  const saves = W.pending();
+  assert.deepEqual([saves[0].picture, saves[0].chain, saves[0].validFrom, saves[0].validTo, saves[0].host], [true, 'aziza', '2026-12-24', '2027-01-05', '']);
+  assert.deepEqual(saves[0].items.map((i) => [i.method, i.note, i.loose, i.size]), [['photo', 'avec la carte fidélité', false, ''], ['photo', '', true, 'per kg']]);
+  const rows = W.rows(saves);
+  assert.ok(rows.every((x) => x.picture && x.validTo === '2027-01-05' && (x.sellerId === 'aziza' || (x.newShop && x.newShop.chain === 'aziza'))));
+  assert.equal(W.addPictureSave({ items: [] }), 0);
+  assert.equal(W.addPictureSave(null), 0);
+  // the shop browser read a screen where no price could be found: nothing waits, and it is counted for the message
+  phoneApp.saves = [{ savedAt: new Date().toISOString(), pageUrl: 'https://www.geant.tn/', pageTitle: 'x', picture: { w: 800, h: 600, lines: [{ text: 'BIENVENUE', k: 0, b: [10, 10, 200, 40], p: null }] } }];
+  assert.deepEqual(W.take(), []);
+  assert.equal(W.emptyPictures(), 1);
+});

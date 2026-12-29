@@ -24,7 +24,7 @@ final class BrowseSaves {
     /** Its own file: MainActivity reads "tunismart" at every start and should not load the saves with it. */
     static final String PREFS = "tunismart_browse";
     static final String KEY = "saves";
-    static final int MAX_SAVES = 30, MAX_ITEMS = 60, MAX_TEXT = 300, MAX_NAME = 160;
+    static final int MAX_SAVES = 30, MAX_ITEMS = 60, MAX_TEXT = 300, MAX_NAME = 160, MAX_PICTURE_LINES = 600;
     /** Beyond this many characters the oldest saves go too (only pages that fill every field come near it). */
     static final int MAX_STORED_CHARS = 2000000;
     static final double MAX_PRICE = 100000;
@@ -96,6 +96,37 @@ final class BrowseSaves {
         e.put("pageUrl", https(pageUrl));
         e.put("pageTitle", text(pageTitle, MAX_TEXT));
         e.put("result", result);
+        return e;
+    }
+
+    /**
+     * (28/12) A page read from its picture (a flyer): {"savedAt","pageUrl","pageTitle","picture":{"w","h","lines":[{"text",
+     * "k","b","p"}]}} — the text the phone recognised on what was shown, line by line with its place (no words, at most
+     * MAX_PICTURE_LINES lines, each text capped), for the app to read. body: the JSON PhotoText.bodyJson built.
+     */
+    static JSONObject pictureEntry(String pageUrl, String pageTitle, JSONObject body) throws JSONException {
+        JSONObject e = new JSONObject();
+        e.put("savedAt", isoNow());
+        e.put("pageUrl", https(pageUrl));
+        e.put("pageTitle", text(pageTitle, MAX_TEXT));
+        JSONObject pic = new JSONObject();
+        pic.put("w", body.optInt("w", 0));
+        pic.put("h", body.optInt("h", 0));
+        JSONArray out = new JSONArray();
+        JSONArray in = body.optJSONArray("lines");
+        for (int i = 0; in != null && i < in.length() && out.length() < MAX_PICTURE_LINES; i++) {
+            JSONObject l = in.optJSONObject(i);
+            if (l == null) continue;
+            JSONObject o = new JSONObject();
+            o.put("text", text(l.opt("text"), MAX_TEXT));
+            o.put("k", l.optInt("k", 0));
+            Object b = l.opt("b"), p = l.opt("p");
+            o.put("b", b instanceof JSONArray ? b : JSONObject.NULL);
+            o.put("p", p instanceof JSONArray ? p : JSONObject.NULL);
+            out.put(o);
+        }
+        pic.put("lines", out);
+        e.put("picture", pic);
         return e;
     }
 

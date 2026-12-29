@@ -101,7 +101,71 @@ final class PhotoText {
         }
     }
 
+    /** Where the text of a picture goes when it is not for the app's page (the shop browser): the body, or null and a code. */
+    interface PageSink { void done(String body, String error); }
+
+    /**
+     * (28/12) Reads the text on a bitmap the caller made (the shop browser's page as it is shown), on the worker, with the
+     * same recognizer and the same one-at-a-time rule: "queued" (then sink.done is called once, on the worker thread),
+     * or "busy" / "error" (it is not called, and the bitmap is still the caller's). Once queued, the bitmap is recycled here.
+     */
+    String submitBitmap(final Bitmap bitmap, final PageSink sink) {
+        if (shut || bitmap == null || sink == null) return "error";
+        final int ticket = begin();
+        if (ticket == 0) return "busy";
+        try {
+            worker.execute(() -> readShown(ticket, bitmap, sink));
+        } catch (Throwable t) {
+            end(ticket);
+            return "error";
+        }
+        return "queued";
+    }
+
     // ------------------------------------------------------------------ worker thread
+
+    /** A page as shown (submitBitmap): to ML Kit; the bitmap is freed and the sink told on every path. */
+    private void readShown(final int ticket, final Bitmap bitmap, final PageSink sink) {
+        Task<Text> task = null;
+        String error = null;
+        try {
+            TextRecognizer r = shut ? null : recognizer();
+            if (r == null) error = "unavailable";
+            else task = r.process(InputImage.fromBitmap(bitmap, 0));
+        } catch (OutOfMemoryError e) {
+            error = "no_memory";
+        } catch (LinkageError e) {
+            error = "unavailable";
+        } catch (Throwable t) {
+            error = "ocr_failed";
+        }
+        if (task == null) {
+            bitmap.recycle();
+            end(ticket);
+            sink.done(null, error == null ? "ocr_failed" : error);
+            return;
+        }
+        final int w = bitmap.getWidth(), h = bitmap.getHeight();
+        try {
+            task.addOnCompleteListener(worker, done -> {
+                String body = null, failure = null;
+                try {
+                    if (done.isSuccessful()) body = bodyJson(w, h, done.getResult());
+                    else failure = failureCode(done.getException());
+                } catch (Throwable t) {
+                    body = null;
+                    failure = "ocr_failed";
+                } finally {
+                    bitmap.recycle();
+                }
+                end(ticket);
+                sink.done(body, failure);
+            });
+        } catch (Throwable t) {
+            end(ticket);                                            // the bitmap stays with ML Kit, which may still read it
+            sink.done(null, "ocr_failed");
+        }
+    }
 
     /** Decodes the photo, then hands the bitmap to ML Kit; any failure before ML Kit has it is answered here. */
     private void read(Photo photo) {

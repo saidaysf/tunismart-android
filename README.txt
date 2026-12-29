@@ -79,8 +79,16 @@ Lists (the main screen)
 - ‹ switches lists, the clock shows past trips, the sliders open list options and settings,
   + next to "Share with Hubby" opens sharing.
 Plan (cart icon)
+- "Promotions this week" (on the Plan and in At home): every promotion the app reads — Aziza's
+  weekly catalogue and Ben Yaghlane's online shop — with those for your list first, then those for
+  things running low at home, then things you bought in the last six months, then all the others by
+  shop, with a search and a shop filter. Each one says its price, the shop's own "was" price (or the
+  one worked out from its discount), its dates or when it was checked, and how far to trust it.
+  "Add to list" adds the product, or the shop's article as a new one. Running low at home also says
+  "on promotion at …" next to the product.
 - "Deals for your list" comes first: current promotions on what you need, each checked against your
-  own prices, ranked by money saved, weighed by the discount, essentials, your list, other deals at
+  own prices (and, marked "low at home" with Add to list, promotions on what is running low at home and
+  not on the list), ranked by money saved, weighed by the discount, essentials, your list, other deals at
   the same shop, expiry and how sure the saving is (so a smaller saving can come first). Fake "was"
   prices, multi-buys beyond your need, card prices you have not confirmed and promotions that have
   not started are listed with the reason but not counted. For each shop it says whether the trip
@@ -159,6 +167,14 @@ Shop websites (Android app)
   none), the shop, the size and any "was" price, shown as the shop's claim. Check or correct them,
   then Save or Discard all (both can be undone). Saves not reviewed yet wait for you ("Review …
   saved price" in Settings → Online prices).
+- Flyers and catalogues: "Shop catalogues" in Promotions opens each shop's current catalogue in the app
+  (Carrefour's flyers with their dates, Aziza's and MG's catalogues, the other shops' websites). A
+  catalogue page is a picture, so when a page has no price data "Save price" reads what is on the screen
+  with the phone's text recognition. In the review each line read from the picture shows its price and
+  "was" price as fields to check and correct, with the flyer's dates and conditions; tick the ones to
+  keep. A PDF catalogue does not open in the app: take a screenshot and use "Read a flyer page"
+  (Promotions → Shop catalogues), which also reads a photo of a paper flyer. These prices are saved as
+  "Website price · indicative", as the flyer's promotion until its last day.
 Nothing read from a photo or a shop's page is saved until you confirm it.
 Home — stock by place (pantry, fridge, freezer, cleaning, household, personal care, cats), items to use
 soon, things running low, a weekly meal plan built from what you have and what is in season, cat costs.
@@ -198,9 +214,14 @@ Prices — honest by design
     Open Food Facts  product search only (names, brands, sizes, photos): no prices.
     Carrefour        store list and flyers only. Its terms forbid systematic extraction, so product
                      prices are left off (pending the household's decision): add the prices you see.
-    Monoprix, Géant, Ben Yaghlane
-                     not available online: Monoprix's website blocks automated reading, Géant's
-                     terms forbid it, Ben Yaghlane's three online shops differ from store to store.
+    Ben Yaghlane     the promotions of its online shop (shop.benyaghlane.tn), read from the TikTak API
+                     its own pages use, twice a day: the price, the discount and the price after it.
+                     The site gives no dates and the stores may have other prices, so they are
+                     "Website price · indicative" with the time they were checked; the normal price is
+                     the shop's own claim (counted only against another price you have). Its other
+                     prices are not read.
+    Monoprix, Géant  not available online: Monoprix's website blocks automated reading, Géant's
+                     terms forbid it.
                      The app says so and uses only the prices you add.
                      For these shops and Carrefour, the Android app can open the shop's website for you
                      to browse; a price you save there yourself, one page at a time, is a "Website
@@ -276,6 +297,10 @@ browser. Each outside service and exactly what it receives:
                                details of the articles matched to your products (by Aziza's article
                                code) and for Aziza's store list; its article pictures (and
                                int01.azizacdn.com's) when shown
+  api.tiktak.space             requests for the promotions of Ben Yaghlane's online shop, the same for
+                               everyone (at most twice a day, its category list once a week; looked at
+                               when the app starts, comes back to the screen or back online); the
+                               article pictures from cloudtiktak.com when shown
   mg.tn (Android app only)     a product's name as search words, when you add, pick or check a
                                product; the request for MG's store list; MG's article pictures
   www.carrefour.tn (Android)   requests for its current flyers and its store list; no product names
@@ -301,7 +326,8 @@ shop's website, like any browser: the site sees your connection (the phone's int
 the phone's usual browser identity (its Android WebView, which shows that the page is open inside an
 app), and the cookies it sets stay in the app (cookies of other sites are off); Android's Safe
 Browsing check against dangerous sites stays on, as in the phone's browser. The app reads a page only
-when you tap Save price, and only that page; what it finds goes to the review on this phone. It never
+when you tap Save price, and only that page (on a page with no price data, the picture of what is on the
+screen, read on the phone like a photo); what it finds goes to the review on this phone. It never
 gets around a site's checks or refusals: if a site shows a check, you pass it yourself as you would
 in any browser; if it refuses, the app does not try to get around it.
 Location: the phone's location is read only when you tap "Use my location" (Android may ask whether

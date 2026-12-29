@@ -427,11 +427,11 @@ const KNOWN = {
   'android.Manifest': [1], 'android.app.Activity': [1], 'android.content.ActivityNotFoundException': [1], 'android.content.ClipData': [11],
   'android.content.Context': [1], 'android.content.Intent': [1], 'android.content.SharedPreferences': [1, 'Editor'], 'android.content.pm.ApplicationInfo': [1],
   'android.content.pm.PackageManager': [1], 'android.content.res.ColorStateList': [1], 'android.graphics.Bitmap': [1, 'Config', 'CompressFormat'],
-  'android.graphics.BitmapFactory': [1, 'Options'], 'android.graphics.Color': [1], 'android.graphics.Point': [1], 'android.graphics.PorterDuff': [1, 'Mode'],
+  'android.graphics.BitmapFactory': [1, 'Options'], 'android.graphics.Canvas': [1], 'android.graphics.Color': [1], 'android.graphics.Point': [1], 'android.graphics.PorterDuff': [1, 'Mode'],
   'android.graphics.Rect': [1], 'android.graphics.Typeface': [1], 'android.graphics.drawable.GradientDrawable': [1], 'android.graphics.drawable.RippleDrawable': [21],
-  'android.net.Uri': [1], 'android.os.Build': [1], 'android.os.Bundle': [1], 'android.os.SystemClock': [1], 'android.provider.MediaStore': [1],
+  'android.net.Uri': [1], 'android.os.Build': [1], 'android.os.Bundle': [1], 'android.os.Handler': [1], 'android.os.Looper': [1], 'android.os.SystemClock': [1], 'android.provider.MediaStore': [1],
   'android.provider.Settings': [1], 'android.text.TextUtils': [1, 'TruncateAt'], 'android.util.Base64': [8], 'android.util.TypedValue': [1],
-  'android.view.Gravity': [1], 'android.view.View': [1], 'android.view.ViewGroup': [1, 'LayoutParams'], 'android.webkit.GeolocationPermissions': [7, 'Callback'],
+  'android.view.Gravity': [1], 'android.view.PixelCopy': [24, 'OnPixelCopyFinishedListener'], 'android.view.View': [1], 'android.view.ViewGroup': [1, 'LayoutParams'], 'android.webkit.GeolocationPermissions': [7, 'Callback'],
   'android.webkit.JavascriptInterface': [17], 'android.webkit.PermissionRequest': [21], 'android.webkit.RenderProcessGoneDetail': [26],
   'android.webkit.ValueCallback': [7], 'android.webkit.WebChromeClient': [1, 'FileChooserParams'], 'android.webkit.WebResourceRequest': [21],
   'android.webkit.WebResourceResponse': [11], 'android.webkit.WebSettings': [1], 'android.webkit.WebView': [1], 'android.webkit.WebViewClient': [1],
@@ -458,12 +458,14 @@ const LANG_MEMBERS = { Double: ['NaN'], Float: ['NaN'] };
 /** Nested types a subclass may name without its outer class: allowed when the file subclasses that class. */
 const INHERITED = { FileChooserParams: 'WebChromeClient' };
 /** Classes above minSdk 23, and the only place the code may name them. */
-const ABOVE_MIN = { RenderProcessGoneDetail: /public boolean onRenderProcessGone\(WebView view, RenderProcessGoneDetail detail\)/g };
+const ABOVE_MIN = { RenderProcessGoneDetail: /public boolean onRenderProcessGone\(WebView view, RenderProcessGoneDetail detail\)/g,
+  // (28/12) the copy of the screen: only behind the API 26 check of copyWindow (PixelCopy.SUCCESS is a constant javac inlines)
+  PixelCopy: /if \(Build\.VERSION\.SDK_INT >= 26\) PixelCopy\.request\(|PixelCopy\.SUCCESS/g };
 /** Methods above API 23 that need a Build.VERSION.SDK_INT guard on the same line or the line before. */
 const GUARDED = [['setSafeBrowsingEnabled', 26], ['getWebViewClient(', 26], ['getWebChromeClient(', 26], ['setRendererPriorityPolicy', 26],
   ['startSafeBrowsing', 27], ['setForceDark', 29], ['setAlgorithmicDarkeningAllowed', 33], ['setTooltipText', 26], ['setImportantForAutofill', 26],
   ['getWindow().getInsetsController(', 30], ['getWindow().setDecorFitsSystemWindows(', 30], ['Config.HARDWARE', 26], ['inPreferredColorSpace', 26],
-  ['getOnBackInvokedDispatcher', 33], ['setNavigationBarContrastEnforced', 29], ['setAppearanceLightNavigationBars', 26]];
+  ['getOnBackInvokedDispatcher', 33], ['PixelCopy.request(', 26], ['setNavigationBarContrastEnforced', 29], ['setAppearanceLightNavigationBars', 26]];
 /** Framework methods the code overrides (Android SDK, API 35): name(parameter types) to visibility and return type. */
 const SIGS = {
   'onCreate(Bundle)': 'protected void', 'onNewIntent(Intent)': 'protected void', 'onPause()': 'protected void', 'onResume()': 'protected void',
@@ -755,7 +757,7 @@ test('PP14: checked exceptions are caught or declared (JSONException, IOExceptio
   const lines = planted.problems.map((p) => Number(p.split(':')[1])).sort((x, y) => x - y);
   assert.deepEqual(lines, [3, 4, 5, 7, 9, 10], 'a, b, c, e, h and i are found, d, g and j are not: ' + JSON.stringify(planted.problems));
   const real = exceptionProblems(ALL);
-  assert.deepEqual([...real.declaring.JSONException].sort(), ['bodyJson', 'cleanItem', 'entry']);
+  assert.deepEqual([...real.declaring.JSONException].sort(), ['bodyJson', 'cleanItem', 'entry', 'pictureEntry']);
   assert.deepEqual(real.problems, []);
   assert.ok(real.sites >= 60, 'the throwing calls were found (' + real.sites + ')');
 });

@@ -16,7 +16,7 @@
 
   function available() { return !!(TS.bridge && typeof TS.bridge.has === 'function' && TS.bridge.has('recognizeText')); }
 
-  var HOW = { receipt: 'the whole receipt flat and well lit', tag: 'the whole price tag in the photo, sharp and well lit' };
+  var HOW = { receipt: 'the whole receipt flat and well lit', tag: 'the whole price tag in the photo, sharp and well lit', flyer: 'the flyer page filling the picture, its prices sharp' };
   /** The message for a refusal or error code (native codes of CONTRACTS.md §1, the bridge's timeout, and this file's own). */
   function message(code, kind) {
     var how = HOW[kind] || HOW.receipt;

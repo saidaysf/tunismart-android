@@ -362,7 +362,8 @@
       '<div class="row"><button class="icon-btn" data-action="share-plan" aria-label="Send the list">' + icon('share') + '</button>' +
       '<button class="icon-btn" data-action="open-trip-settings" aria-label="Trip settings">' + icon('route') + '</button></div></header>';
     if (!plan || !plan.items.length) {
-      el.innerHTML = head + '<div class="section"><div class="empty"><b>Nothing to buy</b>Add items on the Lists tab and the best way to buy them appears here.</div></div>';
+      el.innerHTML = head + '<div class="section"><div class="empty"><b>Nothing to buy</b>Add items on the Lists tab and the best way to buy them appears here.</div>' +
+        (TS.promosheet ? TS.promosheet.summaryHtml('plan') : '') + '</div>';
       return;
     }
     var stops = plan.stops.filter(function (s) { return s.lines.length; });
@@ -370,6 +371,8 @@
     var h = '<div class="section">';
     // --- deals for this list (track C, TS.planx): nothing when no promotion concerns it
     if (TS.planx && TS.planx.dealsHtml) h += TS.planx.dealsHtml(plan, snap);
+    // --- every promotion read (28/12, TS.promosheet): those for the list, the stock and what the household buys, then all
+    if (TS.promosheet) h += TS.promosheet.summaryHtml('plan');
     // --- summary. As in the list sent with Send: the total covers priced items only, '≈' when a line rests on an estimate,
     // an old price or a price worked out from a tag (or an item is only estimated), and the items with no price are counted.
     var unsure = plan.uncovered.length, noPrice = plan.unpriced.length, approx;
@@ -575,12 +578,15 @@
       h += '</div>';
     }
     var low = hi.low.filter(function (x) { return !S.all('listItems').some(function (i) { return i.listId === listId && i.productId === x.product.id && !i.done; }); });
+    // (28/12) the shops' promotions for the list, what is running low and what the household buys
+    if (TS.promosheet) h += TS.promosheet.summaryHtml('home');
     if (low.length) {
       h += '<div class="section-title">Running low</div><div class="card">';
       low.slice(0, 8).forEach(function (x) {
         var rq = x.restock; // next week's use plus a margin, in whole packs
         h += '<div class="inv"><button class="pinfo" data-action="open-product" data-id="' + esc(x.product.id) + '"><span class="pname">' + esc(x.product.name) + '</span><span class="pmeta">' +
-          (x.coverageDays !== null ? 'about ' + Math.max(0, Math.round(x.coverageDays)) + ' days left' + (x.estimated ? ' (estimated)' : '') : 'at your reorder level') + '</span></button>' +
+          (x.coverageDays !== null ? 'about ' + Math.max(0, Math.round(x.coverageDays)) + ' days left' + (x.estimated ? ' (estimated)' : '') : 'at your reorder level') +
+          (TS.promosheet ? (function (t) { return t ? ' · ' + esc(t) : ''; })(TS.promosheet.productLine(x.product.id)) : '') + '</span></button>' +
           '<button class="btn soft small" data-action="tip-add" data-id="' + esc(x.product.id) + '"' + (rq ? ' data-qty="' + esc(rq.qty) + '" data-unit="' + esc(rq.unit) + '">Add ' + esc(rq.label) : '>Add to list') + '</button></div>';
       });
       h += '</div>';

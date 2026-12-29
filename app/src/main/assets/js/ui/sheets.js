@@ -1230,7 +1230,7 @@
         : ' There is no live connection to any shop’s catalogue: every shop has only the prices you see.');
   }
   var PRICE_CAP = { auto: 'official prices read automatically', indicative: 'website prices, indicative only', none: 'no prices online' };
-  var PROMO_CAP = { auto: 'promotions from its catalogue', flyer: 'flyer link only, no prices read from it', none: 'no promotions online' };
+  var PROMO_CAP = { auto: 'promotions from its catalogue', online: 'promotions of its online shop, indicative', flyer: 'flyer link only, no prices read from it', none: 'no promotions online' };
   /** Settings › Online prices: what each shop's website gives this phone, its note, what this phone reads there, its current
       flyers, and a switch per source the app contacts (TS.pricefeed.setEnabled through feed-enable): it governs every request
       to that website — prices, flyer list, store list (C3/F2). Hidden when the online price checks are not part of the app. */

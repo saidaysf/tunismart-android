@@ -33,8 +33,9 @@
       blocked: true
     },
     {
-      id: 'benyaghlane', name: 'Ben Yaghlane', feed: null, prices: 'none', promos: 'none', branches: 'osm',
-      note: 'Ben Yaghlane has three separate online shops, with prices that differ from store to store: the app does not read them — add a price you saw.'
+      id: 'benyaghlane', name: 'Ben Yaghlane', feed: 'benyaghlane', prices: 'indicative', promos: 'online', branches: 'osm',
+      note: 'The promotions of Ben Yaghlane’s online shop (shop.benyaghlane.tn), read twice a day: its price, its discount and the price after it. The site gives no dates, and stores may have other prices: they are website prices, indicative. Its other prices are not read — add one you saw.',
+      reads: 'the promotions of its online shop, with their pictures'
     },
     {
       id: 'geant', name: 'Géant', feed: null, prices: 'none', promos: 'none', branches: 'osm',

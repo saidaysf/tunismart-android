@@ -117,6 +117,13 @@ async function extraction(browser) {
 
 // ---------- the app with a mocked phone app ----------
 let seq = 0;
+// (29/12) a flyer page as the shop browser saves it when a page's data has no price: the text read on the screen
+const { build: buildOcr } = require('./fixtures/ocr/build.js');
+const { FLYERS } = require('./fixtures/ocr/flyers.js');
+function pictureSaveOf(pageUrl, spec) {
+  const body = buildOcr(spec);
+  return { savedAt: new Date().toISOString(), pageUrl, pageTitle: 'Flyer', picture: { w: body.w, h: body.h, lines: body.lines.map((l) => ({ text: l.text, k: l.k, b: l.b, p: l.p })) } };
+}
 function saveOf(host, items) {
   const url = 'https://' + host + '/page-' + (++seq);
   return { savedAt: new Date().toISOString(), pageUrl: url, pageTitle: 'Page ' + seq,
@@ -362,6 +369,48 @@ function helpers(page) {
   ok('…it opens the shop browser at Monoprix with this product as the context', openedM.length === 1 && openedM[0].url === 'https://www.monoprix.tn/' && !!ctxM && ctxM.productId === 'wpe_chick',
     JSON.stringify({ openedM, ctxM }));
   await page.evaluate(() => TS.ui.closeSheet(true));
+  // ---- (29/12) a flyer page read from the screen: promotions to review, prices to check and correct, saved with its dates
+  await page.evaluate(() => { TS.ui.closeSheet(true); TS.webprices.discard(); }); // only this page waits for review
+  await page.evaluate(() => TS.webprices.open('https://view.publitas.com/carrefour-tunisie/flyer/page/2', { site: 'carrefour' }));
+  await H.queue([pictureSaveOf('https://view.publitas.com/carrefour-tunisie/flyer/page/2', FLYERS['grid-six'].spec)]);
+  await page.evaluate(() => TuniSmartApp.onResume());
+  await page.waitForTimeout(250);
+  const fr = await page.evaluate(() => [].slice.call(document.querySelectorAll('#sheetBody .wp-row')).map((r) => {
+    const f = r.closest('form'), k = r.getAttribute('data-key'), el = (n) => f.elements[n + '_' + k];
+    return { key: k, name: r.querySelector('.wp-name').textContent, text: r.textContent, price: el('price') ? el('price').value : null, old: el('old') ? el('old').value : null,
+      tick: el('tick').checked, pid: el('pid').value, shop: el('shop').value };
+  }));
+  ok('a flyer page read from the screen: its promotions to review, each price editable, said to be read from the picture', (await H.sheetTitle()) === 'Prices saved from websites' &&
+    fr.length === 6 && fr.every((r) => r.price !== null) && /Read from the picture of the page/.test(fr[0].text), JSON.stringify(fr.map((r) => [r.name, r.price, r.old, r.pid])).slice(0, 400));
+  ok('…at the shop the flyer names (Carrefour), under a "Flyer page" heading, with the flyer\'s dates', fr.length === 6 && fr.every((r) => r.shop === 'carrefour') &&
+    /^Flyer page/.test(await page.textContent('#sheetBody .wp-page')) && /until /.test(fr[0].text), fr.length ? fr[0].shop + ' · ' + fr[0].text.slice(0, 160) : '');
+  const coffeeRow = fr.filter((r) => r.pid === 'wpe_coffee')[0];
+  ok('…the coffee is matched to the household\'s Café moulu and ticked; the others are not ticked', !!coffeeRow && coffeeRow.tick && coffeeRow.price === '7.900' && fr.filter((r) => r.tick).length === 1,
+    JSON.stringify(fr.map((r) => [r.name, r.tick, r.pid])));
+  ok('review of a flyer page: every control has its handler', (await H.wired()).length === 0, (await H.wired()).join(', '));
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.waitForTimeout(150);
+  const o4 = await H.overflow();
+  ok('review of a flyer page: no horizontal overflow at 320 px', o4.page <= 0 && o4.sheet <= 0 && o4.rows <= 1, JSON.stringify(o4));
+  await H.shot('e-06-review-flyer-page-320');
+  await page.setViewportSize({ width: 360, height: 740 });
+  if (coffeeRow) {
+    // a price emptied: refused with a message, nothing saved
+    await page.fill('#sheetBody input[name="price_' + coffeeRow.key + '"]', '');
+    await page.click('#sheetBody form[data-form="wp-save"] button[type="submit"]');
+    await page.waitForTimeout(150);
+    ok('…a ticked line with no price is refused with a message', /Enter the price of each ticked line read from a picture/.test((await H.lastToast()).text) && (await H.sheetTitle()) === 'Prices saved from websites',
+      (await H.lastToast()).text);
+    // the price corrected (as the person read it on the flyer) and saved
+    await page.fill('#sheetBody input[name="price_' + coffeeRow.key + '"]', '7,500');
+    await page.click('#sheetBody form[data-form="wp-save"] button[type="submit"]');
+    await page.waitForTimeout(200);
+  }
+  const sf = await page.evaluate(() => TS.store.all('prices').filter((p) => p.feed === 'page' && p.productId === 'wpe_coffee' && /flyer/i.test(p.note || '')));
+  ok('…saved with the price as corrected, at Carrefour, as a website price that is the flyer\'s offer, with its dates', sf.length === 1 && sf[0].price === 7.5 && sf[0].sellerId === 'carrefour' &&
+    sf[0].source === 'online' && sf[0].indicative === true && !!sf[0].promo && sf[0].promo.kind === 'discount' && !!sf[0].validTo && sf[0].promo.expires === sf[0].validTo, JSON.stringify(sf).slice(0, 400));
+  await page.evaluate(() => TS.ui.closeSheet(true));
+
   ok('no console or page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
   await ctx.close();
 

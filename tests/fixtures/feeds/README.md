@@ -9,3 +9,7 @@ tests/ui-smoke.js needs the same two lines at integration (`const a = FEEDS.answ
 Integration: it also answers the article pictures of btoc/int01.azizacdn.com with a tiny PNG (a missing picture is a
 console error in the browser checks). tests/fixtures/ui-mocks.js uses it for every browser check, with the other hosts
 the app can reach (Open Food Facts, map tiles, Overpass, the saved copy of OpenStreetMap shops).
+
+Ben Yaghlane (28/12): benyaghlane-categories.json and benyaghlane-promos-p1/p2.json are shaped like the TikTak API answers
+of its online shop (api.tiktak.space categories-read / products-read); every article, price and code is invented.
+mock-routes.js answers them, and the article pictures of cloudtiktak.com with the tiny PNG.

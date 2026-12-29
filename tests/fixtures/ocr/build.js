@@ -10,7 +10,8 @@
 //          printed), noise: { seed, digits (chance that an amount loses a digit to a look-alike letter), jitter (px) },
 //          drop: 'all' | 'p' | 'b' | 'words' | { seed, lines (share of lines without any box, or their indexes) }, rows: [row] }
 // row  = 'text' | [cell, …] (first cell on the left, last one right-aligned, others in columns) | { cells: [cell…], flow }
-//        (flow: cells one after the other) | '' (a gap that starts a new block)
+//        (flow: cells one after the other) | '' (a gap that starts a new block) | { space } (empty space, px: a picture
+//        on a flyer page; the block goes on)
 // cell = 'text' | { text, x (share of the width), align: 'left' | 'right', size (height px), dy (0 top-aligned … 1
 //        bottom-aligned), gap (space before it, in heights of the cell before) }
 // Run `node tests/fixtures/ocr/build.js <name>` to print one fixture as JSON.
@@ -51,6 +52,7 @@ function build(spec) {
   const placed = []; // { text, x0, y0, x1, y1, size, section, col, row, words }
   let y = margin, section = 0, rowNo = 0;
   (spec.rows || []).forEach((row) => {
+    if (row && typeof row === 'object' && !Array.isArray(row) && row.space !== undefined) { y += row.space; return; }
     if (row === '' || row === null) { y += font * pitch * 0.5; section++; return; }
     const r = typeof row === 'string' ? { cells: [row] } : Array.isArray(row) ? { cells: row, columns: true } : row;
     const cells = r.cells.map((c) => (typeof c === 'string' ? { text: c } : Object.assign({}, c))).filter((c) => c.text !== '');
@@ -132,7 +134,7 @@ module.exports = { build, ean13, rng };
 
 if (require.main === module) {
   const name = process.argv[2];
-  const all = Object.assign({}, require('./receipts.js').RECEIPTS, require('./tags.js').TAGS);
+  const all = Object.assign({}, require('./receipts.js').RECEIPTS, require('./tags.js').TAGS, require('./flyers.js').FLYERS);
   if (!all[name]) { console.log('Fixtures: ' + Object.keys(all).join(', ')); process.exit(name ? 1 : 0); }
   console.log(JSON.stringify(build(all[name].spec)));
 }

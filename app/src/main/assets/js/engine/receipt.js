@@ -8,6 +8,8 @@
    - parseReceipt(ocr): the shop's chain, the date, the article lines (quantity, weight, discount, code), the total and
      whether the lines add up to it. Totals, payments, taxes, stamps, headers and footers are never articles.
    - parseTag(ocr): a shelf label: the price (the biggest amount), the old price, the size, the unit price, the barcode.
+   - parseFlyer(ocr, opts): a shop's flyer or catalogue page: each price paired with the name above it in its column,
+     its old price, percentage, size, condition; the validity dates and the chain.
    - matchItems / matchToPlan: which household product or trip line each receipt line is, by TS.match's rules with
      receipt abbreviations allowed ("LT 1/2 ECR" is "lait demi écrémé"). Deterministic, with the reasons.
    Nothing here saves anything: the screens show every value for review, and the household confirms. */
@@ -1318,8 +1320,482 @@
     return { byKey: byKey, unmatched: unmatched };
   }
 
+  // ---------- shop flyers and catalogue pages ----------
+  /** Lower case without accents, one character for one, so a range found in it is the same range in the text. */
+  function fold(s) {
+    if (/^[\x00-\x7f]*$/.test(s)) return s.toLowerCase();
+    var out = '';
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charAt(i), d = c.normalize ? c.normalize('NFD').replace(/[\u0300-\u036f]/g, '') : c;
+      d = d.toLowerCase();
+      out += d.length === 1 ? d : c;
+    }
+    return out;
+  }
+  // Tested on the folded text; group 1 is the character before the phrase (or the start).
+  function fre(body) { return new RegExp('(^|[^a-z0-9])(?:' + body + ')(?![a-z0-9])', 'g'); }
+  var F_COND = fre([
+    '(?:avec |sur |prix |offre )?(?:la |votre |ma |sa )?carte (?:de |)(?:fidelite|client|privilege|adherent)s?',
+    'prix carte', 'avec (?:la |votre |ma )?carte',
+    '(?:le |la )?\\d ?(?:eme|e|ieme) (?:produit |article )?(?:a |au prix de )?-? ?\\d{1,2} ?%',
+    '-? ?\\d{1,2} ?% sur (?:le |la )?\\d ?(?:eme|e|ieme)(?: produit| article)?',
+    '\\d{1,2} achetes? ?[=+,:]? ?(?:le |la )?\\d{1,2}(?: ?eme)? (?:offerte?s?|gratuite?s?)',
+    '\\d ?\\+ ?\\d(?: offerte?s?| gratuite?s?)?', '\\d{1,2} pour (?:le prix de )?\\d{1,2}(?![.,]?\\d)', '(?:lot|pack) de \\d{1,2}', 'les \\d{1,2}(?= pour)'
+  ].join('|'));
+  var F_PCT = /(^|[^0-9a-z])-\s?(\d{1,2})\s?%|(^|[^0-9a-z.,])(\d{1,2})\s?%\s(?:de\s)?(?:remise|reduction|moins|offerte?s?|gratuite?s?)/g;
+  var F_PER = fre('(?:prix |soit )?(?:le|la|par|au|du) (?:kg|kilo|kilogramme|litre)s?|\\/ ?(?:kgs?|kilo|l|lt|litre)|(?:le|la|par) (?:l|lt)');
+  var F_PER_UNIT = fre("(?:la|par|l'|l ) ?(?:piece|pce|unite|boite|barquette|botte|paquet|sachet|bouteille)s?");
+  var F_OLD = fre('au lieu de|au lieu|prix normal|ancien prix|prix initial|prix habituel|prix de reference|prix barre|avant');
+  var F_INFO = fre('soit|prix (?:au|du|par) (?:kg|kilo|litre|l|100 ?g)|p\\.? ?u\\.?|prix unitaire');
+  var F_MKT = fre('prix choc|super prix|bon plan|bonne affaire|top affaire|a partir de|promotions?|promos?|offres? speciales?|offres?|' +
+    'exclusivites?|exclusi(?:f|fs|ve|ves)|nouveaux?|nouvelles?|nouveautes?|offerte?s?|gratuite?s?|seulement|uniquement|prix|dt|tnd|d\\.? ?t\\.?|' +
+    'special(?:e|es)?|choc|imbattables?|incroyables?|exceptionnel(?:le)?s?|mega|economisez|economie');
+  var F_AMT = /(^|[^0-9a-z.,])(-?\d{1,6} ?[.,] ?\d{1,3})(?![0-9])(?! ?(?:kgs?|grs?|g|l|lt|ltr|litres?|ml|cl|%)(?![a-z]))(?: ?(?:dt|tnd|d)(?![a-z]))?/g;
+  var F_NOISE = fre('limite des stocks|dans la limite|non contractuel(?:le)?s?|sauf erreur|valables?|www|http|tel|fax|page|catalogue|' +
+    'ne pas jeter|imprime|photos?|voir en magasin|disponibles?');
+  // dates: "Du 24/12 au 05/01", "du 24.12.2026 au 05.01.2027", "du 24 decembre au 5 janvier", "jusqu'au 05/01/2027", "a partir du 24/12"
+  var F_MONTHS = 'janv|fevr?|mars|avr|mai|juin|juil|aout|sept?|oct|nov|dec';
+  var MONTH_NO = { janv: 1, fev: 2, fevr: 2, mars: 3, avr: 4, mai: 5, juin: 6, juil: 7, aout: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 };
+  var F_DAY = '(\\d{1,2})(?:er)? ?(?:([\\/.\\-]) ?(\\d{1,2})(?: ?[\\/.\\-] ?(\\d{4}|\\d{2}))?|(' + F_MONTHS + ')[a-z]*\\.?(?: (\\d{4}))?)(?![0-9])';
+  var F_RANGE = new RegExp('(^|[^a-z0-9])(du |de )?' + F_DAY + ' ?(?:au|a|-|>|jusqu.? ?(?:au|a)) ?' + F_DAY);
+  var F_UNTIL = new RegExp('(?:jusqu.? ?(?:au|a)|fin le|expire le) ?(?:le )?' + F_DAY);
+  var F_FROM = new RegExp('(?:a partir du|a partir de|des le|a compter du) ?' + F_DAY);
+  var F_FULLDATE = /(^|[^0-9.,])\d{1,2}[\/.\-]\d{1,2}[\/.\-](?:\d{4}|\d{2})(?![0-9])/;
+  var F_SIZE = /(^|[^a-z0-9])((?:\d{1,3} ?[x\u00d7*] ?)?\d{1,4}(?:[.,]\d{1,3})? ?(?:kgs?|grs?|g|cl|ml|lt?|ltr|litres?)(?: ?[x\u00d7*] ?\d{1,3})?)(?![a-z0-9])/i;
+  /** A range per match of `re` in st.g, masked in st.g afterwards (so later phrases never overlap it); [start, end, match]. */
+  function grab(re, st) {
+    var out = [], m;
+    re.lastIndex = 0;
+    while ((m = re.exec(st.g))) {
+      var pre = m[1] || m[3] || '', s = m.index + pre.length, e = m.index + m[0].length;
+      if (e <= s) { re.lastIndex = m.index + 1; continue; }
+      out.push([s, e, m]);
+    }
+    out.forEach(function (x) { st.g = st.g.slice(0, x[0]) + new Array(x[1] - x[0] + 1).join(' ') + st.g.slice(x[1]); st.ranges.push([x[0], x[1]]); });
+    return out;
+  }
+  function spaced(s) { return s.replace(/\s+/g, ' ').trim(); }
+  /** What a flyer text cell holds besides a name: conditions, a percentage, "le kg", an old-price or unit-price label,
+      marketing words; and the name left once they are taken out (as printed). */
+  function partsOf(c) {
+    var st = { g: c.f, ranges: [] }, p = { conds: [], pct: null, per: null, old: false, info: false, name: '', amounts: [] };
+    grab(F_COND, st).forEach(function (x) { p.conds.push(spaced(c.text.slice(x[0], x[1]))); });
+    grab(F_PCT, st).forEach(function (x) { if (p.pct === null) p.pct = Number(x[2][2] || x[2][4]); });
+    grab(F_PER, st).forEach(function (x) { if (!p.per) p.per = /k/.test(x[2][0]) ? 'kg' : 'l'; });
+    if (grab(F_PER_UNIT, st).length && !p.per) p.per = 'unit';
+    p.old = grab(F_OLD, st).length > 0;
+    p.info = grab(F_INFO, st).length > 0;
+    grab(F_AMT, st).forEach(function (x) { p.amounts.push(x[2][2]); });
+    grab(F_MKT, st);
+    var rest = cut(c.text, st.ranges).replace(/\u062f\.? ?\u062a\.?|\u062f\u064a\u0646\u0627\u0631/g, ' ').replace(/[!?:;*"\u00ab\u00bb()[\]{}]+/g, ' ');
+    p.name = cleanName(rest);
+    return p;
+  }
+  var F_PER_END = /\s*(?:\/\s*|(?:le|la|par|au)\s+)(kgs?|kilos?|kilogrammes?|l|lt|litres?)\.?$/i;
+  /** A cell that is only an amount ("2,990", "2 990", "2,990 DT", "12 DT", "3,490 DT/kg"): { v, cur, per, dec, spaced }. */
+  function cellAmount(t) {
+    var s = latin(t).trim(), per = null, m = F_PER_END.exec(s);
+    if (m) { per = /^k/i.test(m[1]) ? 'kg' : 'l'; s = s.slice(0, m.index).trim(); }
+    if (!s || /^[-+]|-$/.test(s)) return null;
+    var cur = CUR_START.test(s) || CUR_END.test(s), v = parseAmount(s);
+    if (v === null || !(v > 0) || v >= 10000) return null;
+    var core = s.replace(CUR_START, ''), ce = CUR_END.exec(core);
+    if (ce) core = core.slice(0, ce.index + 1);
+    core = core.trim().replace(/ *([.,]) */g, '$1');
+    var dm = /[.,](\d+)$/.exec(core);
+    return { v: v, cur: cur, per: per, dec: dm ? dm[1].length : 0, spaced: /^\d{1,3} \d{3}$/.test(core) };
+  }
+  function has(re, s) { re.lastIndex = 0; return re.test(s); }
+  /** "DT", "TND", "د.ت", "DT/kg", "DT le kg" on its own: { per } or null. */
+  function curCell(t) {
+    var m = F_PER_END.exec(t), core = (m ? t.slice(0, m.index) : t).trim();
+    if (!core || !CUR_WORD.test(core)) return null;
+    return { per: m ? (/^k/i.test(m[1]) ? 'kg' : 'l') : null };
+  }
+  function dayOf(m, i) {
+    var y = m[i + 3] || m[i + 5];
+    y = y ? Number(y) : 0;
+    if (y && y < 100) y += 2000;
+    return { d: Number(m[i]), mo: m[i + 2] ? Number(m[i + 2]) : MONTH_NO[m[i + 4]] || 0, y: y, sep: m[i + 1] || 'name' };
+  }
+  /** The dates a folded text prints: { a (from), b (to) } as { d, mo, y (0 when not printed) }, or null. Without "du",
+      a range needs slashes or month names ("24.12 - 05.01" could be two amounts). */
+  function dateParts(f) {
+    var m, a = null, b = null;
+    if ((m = F_RANGE.exec(f))) {
+      a = dayOf(m, 3); b = dayOf(m, 9);
+      if (!m[2] && !(/[\/n]/.test(a.sep) && /[\/n]/.test(b.sep))) a = b = null;
+    }
+    if (!a && (m = F_UNTIL.exec(f))) b = dayOf(m, 1);
+    if (!a && !b && (m = F_FROM.exec(f))) a = dayOf(m, 1);
+    return a || b ? { a: a, b: b } : null;
+  }
+  function okDay(y, mo, d) { return y >= 2000 && y <= 2099 && mo >= 1 && mo <= 12 && d >= 1 && d <= daysIn(y, mo); }
+  /** The flyer's validity { from, to } ('YYYY-MM-DD' or null) from the first text that prints one. Without a year, the
+      year that makes the validity contain or follow today (T); a validity that ended more than 31 days before today, or
+      starts more than 60 days after it, is not taken. */
+  function flyerDates(texts, T) {
+    var ty = T.getFullYear();
+    function off(y, mo, d) { return U.daysBetween(T, new Date(y, mo - 1, d)); }
+    for (var i = 0; i < texts.length; i++) {
+      var dp = dateParts(texts[i]);
+      if (!dp) continue;
+      var a = dp.a, b = dp.b, best = null, wrap = !!(a && b && a.mo * 40 + a.d > b.mo * 40 + b.d);
+      for (var Y = ty - 1; Y <= ty + 1; Y++) {
+        var ay = a ? (a.y || (b && b.y ? b.y - (wrap ? 1 : 0) : Y)) : 0;
+        var by = b ? (b.y || (a ? ay + (wrap ? 1 : 0) : Y)) : 0;
+        if ((a && !okDay(ay, a.mo, a.d)) || (b && !okDay(by, b.mo, b.d))) continue;
+        var s = a ? off(ay, a.mo, a.d) : null, e = b ? off(by, b.mo, b.d) : null;
+        if ((s !== null && e !== null && e < s) || (e !== null && e < -31) || (s !== null && s > 60) || (e === null && s < -60) || (s === null && e > 120)) continue;
+        var rank = e === null || e >= 0 ? 0 : 1, key = rank * 1e4 + (rank ? -e : Math.abs(s !== null ? s : e));
+        if (!best || key < best.key) best = { key: key, from: a ? ay + '-' + pad2(a.mo) + '-' + pad2(a.d) : null, to: b ? by + '-' + pad2(b.mo) + '-' + pad2(b.d) : null };
+      }
+      if (best) return { from: best.from, to: best.to };
+    }
+    return { from: null, to: null };
+  }
+  var MIL_RE = /^[.,]?([0-9OolI|SB]{2,3})\s?(dt|tnd|d|\u062f\.?\u062a\.?)?\.?(?:\s?\/\s?(kgs?|kilo|l|lt|litre))?$/i;
+  var INT_RE = /^(\d{1,3})[.,]?$/;
+  /** The flyer's cells (a line's words, cut at wide gaps) with what each one is: kind 'date' | 'price' (an amount alone)
+      | 'int' (a short integer: big dinars?) | 'mil' (millimes?) | 'weak' (an amount that needs "DT" beside it) | 'cur'
+      | 'shop' | 'noise' | 'oldp' (an amount after "au lieu de") | 'info' (a unit price: "soit 5,980 le kg") | 'text' (a
+      name line) | 'size' ("1L" alone) | 'tag' (a percentage, a condition, "le kg", "au lieu de" alone) | 'junk'. */
+  function flyerCells(prep) {
+    var cells = [];
+    prep.lines.forEach(function (L) {
+      if (!L.box) return;
+      cellsOf(L).forEach(function (x) {
+        var rep = repairDigits(x.text), c = { text: x.text, rt: joinSpaces(rep.text).trim(), fixed: rep.fixed, f: fold(x.text), l: x.l, t: x.t, r: x.r, b: x.b, line: L.i };
+        c.h = Math.max(1, c.b - c.t); c.cx = (c.l + c.r) / 2; c.cy = (c.t + c.b) / 2; c.n = cells.length;
+        classify(c);
+        cells.push(c);
+      });
+    });
+    return cells;
+  }
+  function classify(c) {
+    var a = cellAmount(c.rt), m, cu;
+    if (dateParts(c.f) || F_FULLDATE.test(c.f)) c.kind = 'date';
+    else if (a && (a.dec === 3 || a.spaced || a.cur)) { c.kind = 'price'; c.amt = a; }
+    else if (INT_RE.test(c.rt)) c.kind = 'int';
+    else if ((m = MIL_RE.exec(c.rt)) && m[1].replace(/\D/g, '').length >= 2 && (m[1].length === 3 || /^\d\d$/.test(m[1]))) { c.kind = 'mil'; c.mil = m; }
+    else if (a) { c.kind = 'weak'; c.amt = a; }
+    else if ((cu = curCell(c.rt))) { c.kind = 'cur'; c.per = cu.per; }
+    else {
+      var p = c.parts = partsOf(c), k = kw(c.text), nl = letters(p.name);
+      if (chainInHeader(k) && !/\d/.test(k) && k.split(' ').length <= 4) c.kind = 'shop';
+      else if (has(F_NOISE, c.f) && !p.amounts.length) c.kind = 'noise';
+      else if (p.amounts.length && (p.old || p.info)) { c.kind = p.old ? 'oldp' : 'info'; c.amt = p.old ? { v: parseAmount(p.amounts[0]) } : null; }
+      else if (p.amounts.length && nl >= 3 && /[.,] ?\d{3}$/.test(p.amounts[p.amounts.length - 1])) {
+        c.kind = 'price'; c.amt = { v: parseAmount(p.amounts[p.amounts.length - 1]), cur: false, per: p.per === 'unit' ? null : p.per }; c.inline = p.name;
+      } else if (nl >= 3) c.kind = 'text';
+      else if (F_SIZE.test(p.name)) c.kind = 'size';
+      else if (p.conds.length || p.pct !== null || p.per || p.old) c.kind = 'tag';
+      else c.kind = 'junk';
+      if (c.amt && !(c.amt.v > 0)) c.kind = 'junk';
+    }
+  }
+  /** The chain a flyer names: a short line that is only a chain's name ("CARREFOUR MARKET"), else a line without digits
+      that names one ("Les offres de Noël chez Aziza"). */
+  function flyerShop(list) {
+    var i, k, ch;
+    for (i = 0; i < list.length; i++) {
+      k = kw(list[i].text);
+      if ((ch = chainInHeader(k)) && !/\d/.test(k) && k.split(' ').length <= 4) return { text: shopText(list[i].text), chain: ch };
+    }
+    for (i = 0; i < list.length; i++) {
+      k = kw(list[i].text);
+      if (!/\d/.test(k) && (ch = chainInHeader(k))) return { text: CHAIN_NAMES[ch], chain: ch };
+    }
+    return null;
+  }
+  /** Is line N in price M's column: over the price, or half of it in the price's slot between its neighbours on the row? */
+  function inColumn(N, M, share) {
+    return Math.min(N.r, M.sr) - Math.max(N.l, M.sl) >= share * (N.r - N.l) || (N.r > M.l && N.l < M.r && share < 0.8);
+  }
+  /** Is line N on price M's name side: above it (below it on a page that prints the names under the prices)? */
+  function nameSide(N, M, below) { return below ? N.cy > M.b - 0.25 * M.h && N.b > M.b : N.cy < M.t + 0.25 * M.h && N.t < M.t; }
+  function sideGap(N, M, below) { return Math.max(0, below ? N.t - M.b : M.t - N.b); }
+  /** How far name line N is from price M, or null when it is not M's: above the price in its column (under it when
+      `below`), or just left of it on its band. */
+  function nameDist(N, M, below) {
+    var h = M.h, gx = Math.max(0, M.l - N.r, N.l - M.r);
+    if (nameSide(N, M, below)) {
+      if (!inColumn(N, M, 0.5)) return null;
+      var dy = sideGap(N, M, below);
+      return dy > 8 * h ? null : dy + 2 * gx;
+    }
+    if (N.cy >= M.t - 0.1 * h && N.cy <= M.b + 0.1 * h && N.r <= M.l + 0.3 * h && N.cx >= M.sl) {
+      var dx = Math.max(0, M.l - N.r);
+      return dx > 10 * h ? null : dx;
+    }
+    return null;
+  }
+  /** A percentage, a condition, "le kg" or "DT/kg" near price M (within its slot; above it up to two price heights,
+      under it up to one): how far, or null. */
+  function tagDist(c, M) {
+    var gx = Math.max(0, M.l - c.r, c.l - M.r), gy = Math.max(0, M.t - c.b, c.t - M.b);
+    if (gx > 2.5 * M.h || gy > (c.t >= M.b ? 1 : 2) * M.h || c.cx < M.sl || c.cx > M.sr) return null;
+    return gx + gy;
+  }
+  /** A labelled old price ("au lieu de 3,500") near price M: how far, or null. */
+  function oldDist(c, M) {
+    var gx = Math.max(0, M.l - c.r, c.l - M.r), gy = Math.max(0, M.t - c.b, c.t - M.b);
+    return gx > 3 * M.h || gy > 2 * M.h ? null : gx + gy;
+  }
+
+  /** Reads a shop flyer or catalogue page (a grid of products, each with its name above or left of a big price): the
+      candidate promotions for the household to review. Returns { items: [{ name, price, oldPrice, pct, size, loose,
+      condition, confidence, box }], validFrom, validTo, shop, warnings } (see CONTRACTS). A price is paired with the
+      name lines above it in its column, nearest first (three at most); a price without a name is left out and counted
+      in a warning; nothing is guessed: without positions there are no items. opts.today ('YYYY-MM-DD') dates the
+      validity when the flyer prints no year. */
+  function parseFlyer(ocr, opts) {
+    opts = opts && typeof opts === 'object' ? opts : {};
+    var body = ocr, warnings = [], i;
+    if (typeof body === 'string' && /^\s*[\[{]/.test(body)) { try { body = JSON.parse(body); } catch (e) { body = ocr; } }
+    if (body === null || (typeof body !== 'object' && typeof body !== 'string')) body = null;
+    var T = /^\d{4}-\d{2}-\d{2}/.test(str(opts.today)) ? U.parseDate(str(opts.today)) : new Date();
+    var prep = prepare(body), lines = prep.lines;
+    // the validity: in reading order, one line at a time, then two lines together ("Du 24/12" / "au 05/01")
+    var ordered = lines.filter(function (L) { return L.box; }).sort(function (a, b) { return a.box.t - b.box.t || a.box.l - b.box.l; })
+      .concat(lines.filter(function (L) { return !L.box; }));
+    var dl = ordered.map(function (L) { return fold(L.text); }).filter(function (f) { return /\d/.test(f) && /du|au|jusqu|partir|des le|compter|fin le|expire|\//.test(f); });
+    var dtexts = dl.slice();
+    for (i = 0; i + 1 < dl.length; i++) dtexts.push(dl[i] + ' ' + dl[i + 1]);
+    var dates = flyerDates(dtexts, T);
+    var out = { items: [], validFrom: dates.from, validTo: dates.to, shop: null, warnings: warnings };
+    function ended() { if (out.validTo && U.daysBetween(T, U.parseDate(out.validTo)) < 0) warnings.push('These offers ended on ' + out.validTo + '.'); }
+    if (!prep.geo) {
+      out.shop = flyerShop(ordered);
+      warnings.push(lines.length ? 'The text came without positions: the prices cannot be paired with their names.' : 'No text was found on the picture.');
+      ended();
+      return out;
+    }
+    var cells = flyerCells(prep), byT = cells.slice().sort(function (a, b) { return a.t - b.t; }), used = {};
+    function lowerT(arr, top) { var lo = 0, hi = arr.length; while (lo < hi) { var mid = (lo + hi) >> 1; if (arr[mid].t < top) lo = mid + 1; else hi = mid; } return lo; }
+    function around(x, dy, fn) { for (var j = lowerT(byT, x.t - dy); j < byT.length && byT[j].t <= x.b + dy; j++) if (byT[j] !== x) fn(byT[j]); }
+    // 1. the amounts: alone in a cell, big dinars with small raised millimes, an integer or "12,5" with "DT" beside it
+    var cands = [];
+    function cand(c, v) {
+      var P = { v: r3(v), l: c.l, t: c.t, r: c.r, b: c.b, h: c.h, cur: false, per: null, split: false, fixed: c.fixed, label: c.kind === 'oldp' ? 'old' : '',
+        inline: c.inline || '', cells: [c], names: [], tags: [], olds: [] };
+      used[c.n] = 1; cands.push(P);
+      return P;
+    }
+    function grow(P, o) { P.l = Math.min(P.l, o.l); P.t = Math.min(P.t, o.t); P.r = Math.max(P.r, o.r); P.b = Math.max(P.b, o.b); P.cells.push(o); P.fixed += o.fixed; used[o.n] = 1; }
+    function curNear(P) { // "DT" right of the amount, or under its end
+      var best = null, bd = Infinity, h = P.h;
+      around(P, h, function (o) {
+        if (o.kind !== 'cur' || used[o.n]) return;
+        var gap = o.l - P.r, right = gap >= -0.3 * h && gap <= 1.2 * h && o.t >= P.t - 0.4 * h && o.b <= P.b + 0.4 * h;
+        var under = o.t >= P.b - 0.3 * o.h && o.t - P.b <= 0.6 * h && o.l < P.r + 0.5 * h && o.r > P.l;
+        var d = right ? Math.max(0, gap) : under ? o.t - P.b + h : Infinity;
+        if (d < bd) { bd = d; best = o; }
+      });
+      return best;
+    }
+    function withCur(P, cu) { if (!cu) return P; P.cur = true; if (cu.per) P.per = cu.per; grow(P, cu); return P; }
+    cells.filter(function (c) { return c.kind === 'int'; }).sort(function (a, b) { return b.h - a.h || a.n - b.n; }).forEach(function (A) {
+      if (used[A.n]) return;
+      var best = null, bd = Infinity, h = A.h;
+      around(A, h, function (B) {
+        // millimes: "990", ",990", "99", and "990DT" (a price of its own only when no big dinars stand left of it)
+        var mil = B.kind === 'mil' || (B.kind === 'int' && /^\d{2,3}$/.test(B.rt)) || (B.kind === 'price' && !B.amt.dec && !B.amt.spaced && MIL_RE.test(B.rt));
+        if (used[B.n] || !mil) return;
+        var gap = B.l - A.r;
+        if (gap < -0.3 * h || gap > h || B.t < A.t - 0.35 * h || B.t > A.t + 0.5 * h || B.h > 0.85 * h || B.cy > A.cy + 0.1 * h) return;
+        if (gap < bd) { bd = gap; best = B; }
+      });
+      var iv = Number(INT_RE.exec(A.rt)[1]), P;
+      if (best) {
+        var m = best.mil || MIL_RE.exec(best.rt), digits = m[1].replace(/[OolI|SB]/g, function (x) { return LOOK[x]; });
+        P = cand(A, Number(iv + '.' + digits));
+        P.split = true; P.fixed += m[1].replace(/[0-9]/g, '').length; P.cur = !!m[2];
+        if (m[3]) P.per = /^k/i.test(m[3]) ? 'kg' : 'l';
+        grow(P, best);
+        withCur(P, curNear(P));
+      } else if (iv > 0) {
+        var cu = curNear(A);
+        if (cu) withCur(cand(A, iv), cu);
+      }
+    });
+    cells.forEach(function (c) {
+      if (used[c.n]) return;
+      if (c.kind === 'price' || c.kind === 'oldp') {
+        var P = cand(c, c.amt.v);
+        P.cur = !!c.amt.cur; P.per = c.amt.per || null;
+        withCur(P, curNear(P));
+      } else if (c.kind === 'weak') {
+        var cu = curNear(c);
+        if (cu) { var W = cand(c, c.amt.v); W.per = c.amt.per || null; withCur(W, cu); }
+      }
+    });
+    cands.forEach(function (P) { P.cx = (P.l + P.r) / 2; P.cy = (P.t + P.b) / 2; });
+    // 2. "au lieu de" on its own labels the amount right of it or under it
+    cells.forEach(function (c) {
+      if (c.kind !== 'tag' || !c.parts.old) return;
+      var best = null, bd = Infinity;
+      cands.forEach(function (P) {
+        var right = P.l >= c.r - 0.3 * c.h && P.l - c.r <= 4 * c.h && Math.abs(P.cy - c.cy) <= Math.max(c.h, 0.5 * P.h);
+        var below = P.t >= c.b - 0.3 * c.h && P.t - c.b <= 1.5 * Math.max(c.h, 0.5 * P.h) && P.l < c.r + c.h && P.r > c.l - c.h;
+        var d = right ? P.l - c.r : below ? P.t - c.b : Infinity;
+        if (d < bd) { bd = d; best = P; }
+      });
+      if (best) { best.label = 'old'; c.oldUsed = true; }
+    });
+    // 3. the prices, biggest first; a smaller amount beside one is its old price when higher (else a unit price: not a price)
+    var mains = [], olds = [], badOld = 0;
+    cands.slice().sort(function (a, b) { return b.h - a.h || a.t - b.t || a.l - b.l; }).forEach(function (C) {
+      if (C.label === 'old') { olds.push(C); return; }
+      var M = null, md = Infinity;
+      mains.forEach(function (X) {
+        if (C.h >= 0.8 * X.h) return;
+        var gx = Math.max(0, X.l - C.r, C.l - X.r), gy = Math.max(0, X.t - C.b, C.t - X.b);
+        var stacked = C.l < X.r + 0.5 * X.h && C.r > X.l - 0.5 * X.h, band = Math.abs(C.cy - X.cy) <= 0.6 * X.h;
+        if (!((stacked && gy <= X.h) || (band && gx <= 0.8 * X.h))) return;
+        if (gx + gy < md) { md = gx + gy; M = X; }
+      });
+      if (!M) mains.push(C);
+      else if (C.v > M.v + EPS && !(C.per && C.per !== M.per)) M.olds.push({ P: C, d: md });
+    });
+    // the price's slot: halfway to the prices beside it on its row
+    mains.forEach(function (M) {
+      M.sl = -Infinity; M.sr = Infinity;
+      mains.forEach(function (Q) {
+        if (Q === M || Math.min(Q.b, M.b) - Math.max(Q.t, M.t) <= 0.3 * Math.min(Q.b - Q.t, M.b - M.t)) return;
+        if (Q.cx < M.cx) M.sl = Math.max(M.sl, (Q.r + M.l) / 2); else M.sr = Math.min(M.sr, (M.r + Q.l) / 2);
+      });
+    });
+    var ms = mains.slice().sort(function (a, b) { return a.t - b.t; }), maxH = 0;
+    ms.forEach(function (M) { maxH = Math.max(maxH, M.h); });
+    function nearestMain(c, distFn) {
+      var best = null, bd = Infinity;
+      for (var j = lowerT(ms, c.t - 3 * maxH); j < ms.length && ms[j].t <= c.b + 8 * maxH; j++) {
+        var d = distFn(c, ms[j]);
+        if (d !== null && d < bd) { bd = d; best = ms[j]; }
+      }
+      return best ? { M: best, d: bd } : null;
+    }
+    olds.forEach(function (O) { var n = nearestMain(O, oldDist); if (n) n.M.olds.push({ P: O, d: n.d, label: true }); });
+    // 4. which side the names are printed: above the prices (most pages), or under them (the price on the picture): the
+    // side of the nearest text line in each price's column, by a majority of the prices
+    var up = 0, down = 0;
+    ms.forEach(function (M) {
+      var ga = Infinity, gb = Infinity;
+      around(M, 3 * M.h, function (o) {
+        if (o.kind !== 'text' || !inColumn(o, M, 0.5)) return;
+        if (nameSide(o, M, false)) ga = Math.min(ga, sideGap(o, M, false));
+        else if (nameSide(o, M, true)) gb = Math.min(gb, sideGap(o, M, true));
+      });
+      if (gb < ga) down++; else if (ga < gb) up++;
+    });
+    var below = down > up;
+    function nameOf(c, M) { return nameDist(c, M, below); }
+    // 5. each name line, size, percentage and condition to one price
+    cells.forEach(function (c) {
+      var n;
+      if (c.kind === 'text' || c.kind === 'size') { if ((n = nearestMain(c, nameOf))) n.M.names.push({ c: c, d: n.d }); }
+      else if ((c.kind === 'tag' && !c.oldUsed) || (c.kind === 'cur' && !used[c.n] && c.per)) { if ((n = nearestMain(c, tagDist))) n.M.tags.push(c); }
+    });
+    // 6. the items: the nearest name line within five price heights, the lines touching it above or below (three at most)
+    var W = body && fin(body.w) ? body.w : 0, H = body && fin(body.h) ? body.h : 0, back = rotator(-prep.angle, W / 2, H / 2);
+    function pictureBox(x) { // the straightened box turned back onto the picture, in whole pixels
+      var l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+      [[x.l, x.t], [x.r, x.t], [x.r, x.b], [x.l, x.b]].forEach(function (q) {
+        var p = prep.angle ? back(q[0], q[1]) : q;
+        l = Math.min(l, p[0]); t = Math.min(t, p[1]); r = Math.max(r, p[0]); b = Math.max(b, p[1]);
+      });
+      var bx = [Math.round(l), Math.round(t), Math.round(r), Math.round(b)];
+      if (W > 0) { bx[0] = Math.max(0, Math.min(W, bx[0])); bx[2] = Math.max(0, Math.min(W, bx[2])); }
+      if (H > 0) { bx[1] = Math.max(0, Math.min(H, bx[1])); bx[3] = Math.max(0, Math.min(H, bx[3])); }
+      return bx;
+    }
+    var built = [], nameless = 0, fixedAny = false, disagree = [], SIZE_ALL = new RegExp(F_SIZE.source, 'gi');
+    mains.forEach(function (M) {
+      var list = M.names.sort(function (a, b) { return a.d - b.d || b.c.t - a.c.t; }), group = [], bands = 0;
+      var ext = null;
+      var first = list.length ? list[0].c : null;
+      if (first && (!nameSide(first, M, below) || sideGap(first, M, below) <= 5 * M.h)) {
+        group.push(first); bands = 1; ext = { l: first.l, t: first.t, r: first.r, b: first.b, h: first.h };
+      }
+      for (var k = 1; ext && k < list.length && group.length < 4; k++) {
+        var x = list[k].c, vg = x.b <= ext.t + 0.3 * x.h ? ext.t - x.b : x.t >= ext.b - 0.3 * x.h ? x.t - ext.b : -1;
+        // touching the name above or below it, in the column (not a banner across the page), on the name's side of the price
+        if (vg > 1.6 * Math.max(x.h, ext.h) || x.r <= ext.l - ext.h || x.l >= ext.r + ext.h || (below ? x.cy < M.t : x.cy > M.b)) continue;
+        if (!inColumn(x, M, 0.8) && !(first && !nameSide(first, M, below))) continue;
+        if (vg >= -0.3 * x.h) { if (bands + (M.inline ? 1 : 0) >= 3) continue; bands++; }
+        group.push(x);
+        ext.l = Math.min(ext.l, x.l); ext.t = Math.min(ext.t, x.t); ext.r = Math.max(ext.r, x.r); ext.b = Math.max(ext.b, x.b);
+      }
+      group.sort(function (a, b) { return Math.abs(a.cy - b.cy) < 0.5 * Math.min(a.h, b.h) ? a.l - b.l : a.cy - b.cy; });
+      var raw = group.map(function (c) { return c.parts.name; });
+      if (M.inline) raw.push(M.inline);
+      var nameRaw = cleanName(raw.join(' ').replace(/\s+/g, ' ')), core = nameRaw.replace(SIZE_ALL, ' ');
+      if (letters(core) < 3) { nameless++; M.nameless = true; return; }
+      group.forEach(function (c) { c.taken = true; });
+      var conds = [], pct = null, per = M.per;
+      function take(p) {
+        if (!p) return;
+        p.conds.forEach(function (s) { if (conds.indexOf(s) === -1) conds.push(s); });
+        if (pct === null && p.pct !== null) pct = p.pct;
+        if (!per && p.per && p.per !== 'unit') per = p.per;
+      }
+      group.forEach(function (c) { take(c.parts); });
+      take(M.cells[0].parts);
+      M.tags.forEach(function (c) { if (c.parts) take(c.parts); else if (!per && c.per) per = c.per; });
+      // the old price: a labelled one first, then the nearest; never one that is not higher
+      var old = null;
+      M.olds.sort(function (a, b) { return (b.label ? 1 : 0) - (a.label ? 1 : 0) || a.d - b.d; }).forEach(function (o) {
+        if (old) return;
+        if (o.P.v > M.v + EPS) old = o.P; else if (o.label) badOld++;
+      });
+      var computed = old ? Math.round((old.v - M.v) / old.v * 100) : null, off = pct !== null && computed !== null && Math.abs(pct - computed) > 3;
+      var fixed = M.fixed + (old ? old.fixed : 0), words = core.split(' ').filter(function (w) { return letters(w) >= 2; }).length;
+      var conf = M.split || conds.length || words < 2 ? 2 : 3;
+      if (off || fixed > 0) conf = 1;
+      if (fixed > 0) fixedAny = true;
+      var name = titleCase(nameRaw), sm = F_SIZE.exec(nameRaw), area = { l: M.l, t: M.t, r: M.r, b: M.b };
+      if (off) disagree.push('Check "' + name + '": -' + pct + '% and the old price ' + fmt(old.v) + ' DT do not agree.');
+      group.forEach(function (c) { area.l = Math.min(area.l, c.l); area.t = Math.min(area.t, c.t); area.r = Math.max(area.r, c.r); area.b = Math.max(area.b, c.b); });
+      built.push({ M: M, item: {
+        name: name, price: M.v, oldPrice: old ? old.v : null, pct: pct !== null ? pct : computed, size: sm ? spaced(sm[2]) : '',
+        loose: per === 'kg' || per === 'l', condition: conds.join(', '), confidence: conf === 3 ? 'high' : conf === 2 ? 'medium' : 'low', box: pictureBox(area)
+      } });
+    });
+    // a price as big as this one, right beside it and without a name of its own, may be its old price (or this one the
+    // old price): both stay as printed, and the item is to be checked
+    var beside = [], lone = mains.filter(function (M) { return M.nameless; });
+    built.forEach(function (x) {
+      var M = x.M;
+      if (!lone.some(function (Q) {
+        var hh = Math.max(M.h, Q.h), gx = Math.max(0, M.l - Q.r, Q.l - M.r), gy = Math.max(0, M.t - Q.b, Q.t - M.b);
+        return Q.h >= 0.75 * M.h && M.h >= 0.75 * Q.h && ((Math.abs(Q.cy - M.cy) <= 0.5 * hh && gx <= hh) || (Q.l < M.r && Q.r > M.l && gy <= 0.8 * hh));
+      })) return;
+      x.item.confidence = 'low';
+      beside.push('Check "' + x.item.name + '": another price is printed beside it.');
+    });
+    // top to bottom, then left to right: prices whose middles are within half a price height are one row
+    built.sort(function (a, b) { return a.M.cy - b.M.cy || a.M.l - b.M.l; });
+    var rowsOut = [], row = null;
+    built.forEach(function (x) {
+      if (row && x.M.cy - row.cy <= 0.5 * Math.max(row.h, x.M.h)) row.list.push(x);
+      else { row = { cy: x.M.cy, h: x.M.h, list: [x] }; rowsOut.push(row); }
+    });
+    rowsOut.forEach(function (R) { R.list.sort(function (a, b) { return a.M.l - b.M.l; }); R.list.forEach(function (x) { out.items.push(x.item); }); });
+    out.shop = flyerShop(cells.filter(function (c) { return !c.taken && c.kind !== 'date'; }).sort(function (a, b) { return a.t - b.t || a.l - b.l; }));
+    if (!mains.length) warnings.push('No prices were found on the page.');
+    if (nameless) warnings.push(nameless === 1 ? 'One price without a name was left out.' : nameless + ' prices without a name were left out.');
+    if (badOld) warnings.push(badOld === 1 ? 'An old price that is not higher than its price was left out.' : badOld + ' old prices that are not higher than their prices were left out.');
+    disagree.concat(beside).slice(0, 3).forEach(function (w) { warnings.push(w); });
+    if (fixedAny) warnings.push('Some digits were unclear and were corrected: check the prices.');
+    if (prep.geo < lines.length) warnings.push('Some lines came without positions and were left out.');
+    ended();
+    return out;
+  }
+
   var api = {
-    rows: rows, layout: layout, parseAmount: parseAmount, parseReceipt: parseReceipt, parseTag: parseTag,
+    rows: rows, layout: layout, parseAmount: parseAmount, parseReceipt: parseReceipt, parseTag: parseTag, parseFlyer: parseFlyer,
     matchItems: matchItems, matchToPlan: matchToPlan,
     // small pure helpers, for the screens and the tests
     chainOf: function (text) { return chainIn(kw(text)); }, eanOk: eanOk, titleCase: titleCase

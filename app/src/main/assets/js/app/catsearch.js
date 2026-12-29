@@ -15,7 +15,7 @@
   var MIN_CHARS = 3, PAUSE_MS = 450, TIMEOUT_MS = 8000;
   var CACHE_KEY = 'acOffCache', CACHE_MAX = 30, CACHE_DAYS = 7, HITS_MAX = 8, SAVE_MS = 2000;
   var IMG_HOSTS = { 'images.openfoodfacts.org': 1, 'static.openfoodfacts.org': 1 };
-  var CATALOGUE_IMG_HOSTS = { 'images.openfoodfacts.org': 1, 'static.openfoodfacts.org': 1, 'btoc.azizacdn.com': 1, 'int01.azizacdn.com': 1, 'mg.tn': 1 };
+  var CATALOGUE_IMG_HOSTS = { 'images.openfoodfacts.org': 1, 'static.openfoodfacts.org': 1, 'btoc.azizacdn.com': 1, 'int01.azizacdn.com': 1, 'mg.tn': 1, 'cloudtiktak.com': 1 };
   var FIELDS = 'code,product_name,product_name_fr,product_name_ar,brands,quantity,image_front_small_url,image_small_url,image_front_url';
 
   function later(fn, ms) { var t = setTimeout(fn, ms); if (t && typeof t.unref === 'function') t.unref(); return t; }

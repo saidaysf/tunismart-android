@@ -463,7 +463,8 @@
     return seq.then(function () { var sum = summaryOf(productId, op, commit(op)); if (none) sum.off = true; return sum; });
   }
 
-  /** Products the quiet pass looks after: items still to buy on the lists, and products whose promotions are watched. */
+  /** Products the quiet pass looks after: items still to buy on the lists, products running low at home (28/12: their
+      promotions are said too), and products whose promotions are watched. */
   function targets() {
     var st = S(), seen = {}, out = [];
     st.all('listItems').forEach(function (it) {
@@ -471,8 +472,16 @@
       var p = st.get('products', it.productId);
       if (p) { seen[p.id] = 1; out.push(p); }
     });
+    lowAtHome().forEach(function (p) { if (!seen[p.id]) { seen[p.id] = 1; out.push(p); } });
     st.all('products').forEach(function (p) { if (p.watchPromos === true && !seen[p.id]) { seen[p.id] = 1; out.push(p); } });
     return out;
+  }
+  /** Products whose stock at home is low (TS.inventory.lowStock: at the reorder level, or a few days of use left). */
+  function lowAtHome() {
+    var st = S(), INV = TS.inventory;
+    if (!INV || !INV.lowStock) return [];
+    var ctx = { now: new Date(), purchases: st.all('purchases'), events: st.all('events'), household: st.household ? st.household() : {}, products: st.all('products'), inventory: st.all('inventory') };
+    try { return INV.lowStock(ctx.products, ctx.inventory, ctx).map(function (x) { return x.product; }); } catch (e) { return []; }
   }
   function stale(productId, feed, op, ctx) {
     var s = stateOf(productId, feed.id);
@@ -579,9 +588,13 @@
   function kick(reason) {
     if (isNode() || !NET() || !NET().online() || !S()) return false;
     if (kickTimer || running || Date.now() - lastPassAt < PASS_GAP_MS) return false;
-    kickTimer = setTimeout(function () { kickTimer = null; pass(reason); }, 1200);
+    kickTimer = setTimeout(function () { kickTimer = null; pass(reason).then(passDone); }, 1200);
     return true;
   }
+  /** (28/12) Called after each quiet pass with its result (the Promotions screen says what is new). */
+  var passListeners = [];
+  function onPass(fn) { if (typeof fn === 'function') passListeners.push(fn); }
+  function passDone(r) { passListeners.forEach(function (fn) { try { fn(r); } catch (e) { if (root.console && console.warn) console.warn('TuniSmart: after a price pass', e); } }); }
   /** Run a pass now (tests and kick). opts: { now, force, budget }. Resolves { reason, requests, records }. */
   function pass(reason, opts) { return enqueue(function () { return runPass(reason, opts); }); }
 
@@ -651,6 +664,16 @@
     });
     rows.sort(function (a, b) { return b.rank - a.rank || a.it.price - b.it.price; });
     return rows.slice(0, opts.limit || 12).map(function (r) { return withStatus(r.it, now); });
+  }
+  /** (28/12) Every promotion the feeds have read and that is not over: the shops' catalogue offers and online promotions,
+      current first, then those that have not started (validity 'upcoming'): [cacheItem + { statusKind, statusLabel, upcoming,
+      validity }]. An article that is a price only (no promotion), or one never written automatically (noAuto), is left out. */
+  function promotions(opts) {
+    var now = nowMs((opts || {}).now), today = dayOf(now);
+    return allItems(today, now).filter(function (it) {
+      return it && !it.noAuto && it.price > 0 && ((it.promo && it.promo.kind) || it.regularPrice > it.price);
+    }).map(function (it) { var row = withStatus(it, now); row.validity = validity(it, today); return row; })
+      .sort(function (a, b) { return (a.validity === 'upcoming' ? 1 : 0) - (b.validity === 'upcoming' ? 1 : 0); });
   }
   /** Upcoming offers (validFrom in the future) that surely match these products: [cacheItem + { productId, score }].
       Remembered until the day, the products, a feed cache or the feed switches change (the Plan asks on every render). */
@@ -737,7 +760,7 @@
   function branchInfo(source) { var c = cacheGet('feedBranches.' + source, null); return c ? { fetchedAt: c.fetchedAt || null, asOf: c.asOf || null } : null; }
 
   TS.pricefeed = {
-    register: register, kick: kick, pass: pass, checkProduct: checkProduct, searchCatalogue: searchCatalogue,
+    register: register, kick: kick, pass: pass, checkProduct: checkProduct, searchCatalogue: searchCatalogue, promotions: promotions, onPass: onPass,
     upcomingFor: upcomingFor, stateFor: stateFor, flyers: flyers, branchesFrom: branchesFrom, branchInfo: branchInfo,
     enabled: enabled, setEnabled: setEnabled, anyOn: anyOn, ensureSellers: ensureSellers, recordId: recordId, statusFor: statusFor,
     /** Registered connectors: [{ id, retailer, transport, background, blocked }]. */

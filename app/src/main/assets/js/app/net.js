@@ -24,6 +24,8 @@
       post: a form POST may go through fetch() (Overpass takes its query that way; a CORS-safelisted type, no preflight). */
   var HOSTS = {
     'btoc.azizacdn.com': { group: 'aziza', minIntervalMs: 1000, transport: 'cors' },
+    // Ben Yaghlane's online shop (TikTak): its own pages read this API; one request every 2 s
+    'api.tiktak.space': { group: 'benyaghlane', minIntervalMs: 2000, transport: 'cors' },
     'prices.openfoodfacts.org': { group: 'openprices', minIntervalMs: 2000, transport: 'cors' },
     'mg.tn': { group: 'mg', minIntervalMs: 3000, transport: 'native' },
     'www.carrefour.tn': { group: 'carrefour', minIntervalMs: 2000, transport: 'native' },

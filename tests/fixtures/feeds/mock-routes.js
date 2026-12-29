@@ -1,4 +1,4 @@
-// Synthetic answers for the price-feed hosts a browser page can reach (btoc.azizacdn.com, prices.openfoodfacts.org),
+// Synthetic answers for the price-feed hosts a browser page can reach (btoc.azizacdn.com, api.tiktak.space, prices.openfoodfacts.org),
 // for Playwright route mocks (tests/ui-A2a.js; tests/ui-smoke.js at integration). Node only, not part of the app.
 // The fixtures' week (23–29 Dec 2026) is moved to the week of `now`, so the catalogue is current whenever the test runs.
 // mg.tn and www.carrefour.tn are never requested by a page (native-only): nothing to mock for them.
@@ -43,6 +43,12 @@ function answer(url, now) {
   if (url === A + 'Magasins') return json(read('aziza-stores.json'));
   if (/^https:\/\/(btoc|int01)\.azizacdn\.com\/[^?#]+\.(jpe?g|png|webp|gif)(\?.*)?$/i.test(url)) return { status: 200, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' }, body: PNG };
   if (url.indexOf('https://btoc.azizacdn.com/') === 0) return { status: 404, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{}' };
+  // Ben Yaghlane's online shop (TikTak API, 28/12): its category list and the two pages of its promotions category
+  const T = 'https://api.tiktak.space/api/v1/';
+  if (url.indexOf(T + 'categories-read/?') === 0) return json(read('benyaghlane-categories.json'));
+  if (url.indexOf(T + 'products-read/?') === 0) return json(read(/[?&]page=2(&|$)/.test(url) ? 'benyaghlane-promos-p2.json' : /[?&]page=1(&|$)/.test(url) ? 'benyaghlane-promos-p1.json' : 'benyaghlane-empty.json'));
+  if (url.indexOf(T) === 0) return { status: 404, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{}' };
+  if (/^https:\/\/cloudtiktak\.com\/media\/[^?#]+\.(jpe?g|png|webp|gif)(\?.*)?$/i.test(url)) return { status: 200, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' }, body: PNG };
   if (url.indexOf('https://prices.openfoodfacts.org/api/v1/prices?') === 0) {
     return json(/product_code=6190000000017&/.test(url) ? read('openprices-milk.json') : JSON.stringify({ items: [], total: 0, page: 1, size: 20, pages: 0 }));
   }

@@ -452,7 +452,15 @@
   }
 
   // ------------------------------------------------------------------ the list
-  function watchedOf(s, listId) {
+  /** (28/12) Products running low at home (TS.inventory.lowStock), by id: { coverageDays, estimated }. */
+  function lowOf(s, now) {
+    var INV = need('inventory', './inventory.js'), out = {};
+    if (!INV || !INV.lowStock) return out;
+    var inventory = alive(s.inventory), ctx = { now: now, purchases: alive(s.purchases), events: alive(s.events), household: s.household || {}, products: alive(s.products), inventory: inventory };
+    try { INV.lowStock(alive(s.products), inventory, ctx).forEach(function (x) { out[x.product.id] = { coverageDays: x.coverageDays, estimated: !!x.estimated }; }); } catch (e) { /* nothing known to be low */ }
+    return out;
+  }
+  function watchedOf(s, listId, now) {
     var products = byId(s.products), chosen = {}, order = [];
     // Items still to buy (one per product); those already in the trolley are no longer looked at.
     alive(s.listItems).forEach(function (it) {
@@ -460,6 +468,9 @@
       chosen[it.productId] = it; order.push(it.productId);
     });
     var out = order.map(function (pid) { return { product: products[pid], item: chosen[pid], onList: true }; });
+    // (28/12) then what is running low at home and not on the list: its promotions are said, with "low at home"
+    var low = lowOf(s, now || new Date());
+    alive(s.products).forEach(function (p) { if (low[p.id] && !chosen[p.id]) { chosen[p.id] = true; out.push({ product: p, item: null, onList: false, low: low[p.id] }); } });
     alive(s.products).forEach(function (p) { if (p.watchPromos === true && !chosen[p.id]) out.push({ product: p, item: null, onList: false }); });
     return out;
   }
@@ -470,7 +481,7 @@
   }
   function scoreOf(d, atShop) {
     var pct = Math.max(0, Math.min(1, d.pct || 0));
-    return (d.saving || 0) * (1 + pct) * (d.essential ? 1.25 : 1) * (d.onList ? 1.5 : 0.5) * (1 + 0.15 * Math.max(0, atShop - 1)) *
+    return (d.saving || 0) * (1 + pct) * (d.essential ? 1.25 : 1) * (d.onList ? 1.5 : d.lowAtHome ? 1 : 0.5) * (1 + 0.15 * Math.max(0, atShop - 1)) *
       (d.expiresSoon ? 1.15 : 1) * (d.verdict === 'genuine' ? 1.2 : 0.85);
   }
   function rank(deals) {
@@ -485,6 +496,7 @@
     var env = envOf(s, now), deals = [], ignored = [], upcoming = [], rejected = [], shops = {};
     watched.forEach(function (w) {
       var r = judgeProduct(w, env);
+      if (w.low) [r.deals, r.ignored, r.upcoming].forEach(function (l) { l.forEach(function (d) { d.lowAtHome = true; d.lowDays = w.low.coverageDays; }); });
       deals = deals.concat(r.deals); ignored = ignored.concat(r.ignored); upcoming = upcoming.concat(r.upcoming); rejected = rejected.concat(r.rejected);
       (ENG().pricesByProduct(s)[w.product.id] || []).forEach(function (x) { if (x && !x.deleted && env.sellers[x.sellerId]) shops[x.sellerId] = 1; });
     });
@@ -509,7 +521,7 @@
   function coreFor(s, listId, now) {
     var k = keyOf(s, listId, now);
     if (same(k, memo.key)) return memo.val;
-    var v = core(s, watchedOf(s, listId), now);
+    var v = core(s, watchedOf(s, listId, now), now);
     memo = { key: k, val: v };
     return v;
   }

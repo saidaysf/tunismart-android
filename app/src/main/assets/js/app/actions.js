@@ -309,19 +309,30 @@
         it: a website price — source 'online', feed 'page', indicative, checked now, dated today — with the page's https
         address and the name as on the page. The page's "was" price is the shop's own claim: a 'discount' promotion with
         that regular price, only when it is above the price. Unlike addPrice it never gives the product a brand.
+        (29/12) f.offer: a flyer's price (read from its picture): a 'discount' promotion even without a "was" price;
+        f.validFrom / f.validTo ('YYYY-MM-DD'): the flyer's dates, on the record and its promotion.
         Returns { record, verdict }, or null without the product or a price. */
     addPagePrice: function (productId, f) {
       var product = S.get('products', productId), price = U.round(U.num(f.price, 0), 3), old = U.num(f.oldPrice, null);
       if (!product || !(price > 0)) return null;
       var url = /^https:\/\/[^\s"'<>]+$/i.test(String(f.url || '')) ? String(f.url).slice(0, 2000) : '';
-      var recd = S.put('prices', {
+      var dayOf = function (x) { return typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : null; };
+      var vf = dayOf(f.validFrom), vt = dayOf(f.validTo);
+      if (vf && vt && vt < vf) vf = vt = null;
+      var promo = old > price ? { kind: 'discount', refPrice: U.round(old, 3) } : f.offer === true ? { kind: 'discount' } : null;
+      if (promo && vf) promo.validFrom = vf;
+      if (promo && vt) promo.expires = vt;
+      var doc = {
         productId: productId, sellerId: f.sellerId, brand: String(f.brand || '').trim().slice(0, 80), variant: String(f.variant || '').trim().slice(0, 120),
         price: price, packQty: U.num(f.packQty, 1) || 1, packUnit: f.packUnit || 'unit', loose: !!f.loose,
         packUses: U.num(f.packUses, null), useKind: f.useKind || null, date: today(), source: 'online', feed: 'page',
         url: url, title: String(f.title || '').trim().slice(0, 160), checkedAt: new Date().toISOString(), indicative: true,
-        promo: old > price ? { kind: 'discount', refPrice: U.round(old, 3) } : null, quality: null, ingredients: '',
+        promo: promo, quality: null, ingredients: '',
         note: String(f.note || '').slice(0, 200), by: S.memberId(), createdAt: Date.now()
-      });
+      };
+      if (vf) doc.validFrom = vf;
+      if (vt) doc.validTo = vt;
+      var recd = S.put('prices', doc);
       return { record: recd, verdict: recd.promo ? promoVerdict(product, recd) : null };
     },
     /** Correct a recorded price (typo, wrong shop or pack size): the same record is updated — same id, author and creation

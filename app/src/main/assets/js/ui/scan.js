@@ -105,7 +105,7 @@
 
   // =================================================================================== taking and reading a photo
   var reading = null; // the target being read ('trip:0', 'trip:other', 'tag:<product id>', 'receipt'): one photo at a time
-  var BUSY = { receipt: 'Reading the receipt…', tag: 'Reading the price tag…' };
+  var BUSY = { receipt: 'Reading the receipt…', tag: 'Reading the price tag…', flyer: 'Reading the flyer page…' };
   /** The two ways to give a photo, behind the button that offers them: the camera, or a photo already on the phone. */
   function chooser(target, hint) {
     return '<div class="scan-choose" data-scan-choose="' + esc(target) + '" hidden>' + (hint ? '<p class="small muted">' + esc(hint) + '</p>' : '') +
@@ -130,6 +130,7 @@
   function flowOf(target) {
     var t = String(target || ''), m = /^(trip|tag):(.+)$/.exec(t);
     if (t === 'receipt') return { target: t, kind: 'receipt', need: ['parseReceipt'], done: receiptRead };
+    if (t === 'flyer') return { target: t, kind: 'flyer', need: ['parseFlyer'], done: flyerRead };
     if (m && m[1] === 'trip') return { target: t, kind: 'receipt', need: ['parseReceipt', 'matchToPlan'], done: function (ocr) { tripRead(m[2], ocr); } };
     if (m && m[1] === 'tag') return { target: t, kind: 'tag', need: ['parseTag'], done: function (ocr) { tagRead(m[2], ocr); } };
     return null;
@@ -137,7 +138,7 @@
   /** Why this photo cannot be read in this version, or '' when it can. */
   function notReady(flow) {
     if (!available()) return 'Reading photos works only in the TuniSmart app on Android';
-    return flow.need.some(function (n) { return !R(n); }) ? 'This version of TuniSmart cannot read ' + (flow.kind === 'tag' ? 'price tags' : 'receipts') + ' from photos yet' : '';
+    return flow.need.some(function (n) { return !R(n); }) ? 'This version of TuniSmart cannot read ' + (flow.kind === 'tag' ? 'price tags' : flow.kind === 'flyer' ? 'flyers' : 'receipts') + ' from photos yet' : '';
   }
   UI.onClick('scan-open', function (el) {
     var flow = flowOf(el.getAttribute('data-for'));
@@ -619,6 +620,23 @@
     if (!items.length) { say('receipt', 'No price lines found on this photo — try again with the whole receipt flat and well lit', true); return; }
     openReview({ items: items, receipt: rc }, { push: false });
   }
+  // ---------- (29/12) a flyer page: a screenshot of a shop's catalogue (a PDF one too), or a photo of a paper flyer ----------
+  /** Its promotions wait for review with the prices saved from websites (TS.webprices), where the household ticks those
+      to keep and checks each price; nothing is saved before that. */
+  function flyerRead(ocr) {
+    var W = TS.webprices, WU = TS.webpricesUI;
+    var fl = guard(function () { return R('parseFlyer')(ocr, readOpts()); }, null);
+    var n = fl && W && W.addPictureSave ? guard(function () { return W.addPictureSave(fl, { title: 'Flyer photo' }); }, 0) : 0;
+    if (!n) { say('flyer', 'No promotion could be read on this picture — take the page closer, with the prices sharp', true); return; }
+    say('flyer', 'Read ' + plural(n, 'promotion') + ' — tick those to keep and check their prices', false);
+    if (WU && WU.openReview) WU.openReview();
+  }
+  function flyerBox() {
+    if (!available()) return '';
+    return '<div class="scan-tag"><div class="scan-bar"><button type="button" class="btn soft small" data-action="scan-open" data-for="flyer">' + icon('image') + 'Read a flyer page</button>' +
+      '<span class="small muted">A screenshot of a catalogue, or a photo of a paper flyer</span></div>' + chooser('flyer', 'The whole page in the picture, the prices sharp.') +
+      '<div class="scan-out" data-scan-out="flyer"></div></div>';
+  }
   function historyEntry() {
     if (!available()) return '';
     return '<div class="card flat scan-entry"><div class="scan-entry-text"><b>Scan a receipt</b><span>Save the prices on a shop receipt without typing them. To record what you spent, use Finish trip.</span></div>' +
@@ -731,7 +749,7 @@
   }
 
   TS.scan = {
-    available: available, tripParts: tripParts, tagBox: tagBox, historyEntry: historyEntry, menuEntry: menuEntry, openReceipt: openScanReceipt, openReview: openReview,
+    available: available, tripParts: tripParts, tagBox: tagBox, flyerBox: flyerBox, historyEntry: historyEntry, menuEntry: menuEntry, openReceipt: openScanReceipt, openReview: openReview,
     /** For tests: the state of the open Finish trip and review, and the record a receipt line gives. */
     _state: function () { return { trip: trip, review: review, reading: reading }; }, _recordFields: recordFields, _packFromName: packFromName
   };

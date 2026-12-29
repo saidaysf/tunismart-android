@@ -357,7 +357,8 @@ const PIXEL = fs.readFileSync(path.join(__dirname, '..', 'app', 'src', 'main', '
   const said = await toastsSince(t0);
   ok('picking it adds that exact article (brand and size) and closes the suggestions', !!pk.item && /Soleo/i.test(pk.item.brand) && !!pk.item.pack && pk.item.pack.qty === 1.8 && !pk.open && pk.value === '', JSON.stringify(pk.item) + ' field=' + JSON.stringify(pk.value));
   ok('its prices are checked at once: "Checking prices for …", then what was found, with "See"', gotSee && /^Checking prices for Huile de tournesol/.test(said[0] || '') &&
-    said.some((t) => /^Huile de tournesol.*1 shop.*best 9\.900 DT \(5\.500 DT\/L\) at Aziza.*\[See\]$/.test(t)), said.join(' → '));
+    // (28/12) Ben Yaghlane's online promotion is a second shop, indicative: never the best nor a verified promotion
+    said.some((t) => /^Huile de tournesol.*2 shops · 1 promotion · best 9\.900 DT \(5\.500 DT\/L\) at Aziza.*\[See\]$/.test(t)), said.join(' → '));
   ok('the catalogue price is stored as the shop\'s official price: dated, valid this week, with its page', pk.recs.some((r) => r.source === 'official' && r.price === 9.9 && !r.indicative && !!r.validFrom && !!r.validTo && !!r.checkedAt && /^https:\/\//.test(r.url)), JSON.stringify(pk.recs));
   const rowText = await page.evaluate(() => { const li = Array.from(document.querySelectorAll('#items li.item')).filter((x) => /Huile de tournesol/.test(x.textContent))[0]; return li ? li.textContent.replace(/\s+/g, ' ').trim() : ''; });
   ok('its list row shows the brand and size picked (they restrict the plan)', /Soleo/i.test(rowText) && /1\.8 L/.test(rowText), rowText.slice(0, 160));

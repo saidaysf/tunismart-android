@@ -1,0 +1,42 @@
+{
+ "next": null,
+ "previous": null,
+ "count": 3,
+ "total_pages": 1,
+ "current_page": 1,
+ "results": [
+  {
+   "id": 900001,
+   "image": null,
+   "subcategories": [],
+   "name": "Nos promos TEST",
+   "description": "",
+   "active": true,
+   "order": 1,
+   "seo_slug": "nos-promos-test",
+   "parent": null
+  },
+  {
+   "id": 900010,
+   "image": null,
+   "subcategories": [],
+   "name": "Café",
+   "description": "",
+   "active": true,
+   "order": 2,
+   "seo_slug": "cafe",
+   "parent": null
+  },
+  {
+   "id": 900011,
+   "image": null,
+   "subcategories": [],
+   "name": "Fromages",
+   "description": "",
+   "active": true,
+   "order": 3,
+   "seo_slug": "fromages",
+   "parent": null
+  }
+ ]
+}

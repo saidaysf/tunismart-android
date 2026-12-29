@@ -704,8 +704,10 @@ test('Sources: one honest entry per retailer', () => {
   assert.deepEqual([by.mg.prices, by.mg.promos], ['indicative', 'flyer']);
   assert.deepEqual([by.monoprix.prices, by.monoprix.feed, by.monoprix.branches], ['none', null, 'osm']);
   assert.equal(by.monoprix.note, 'Monoprix’s website blocks automated reading — add a price you saw');
-  assert.equal(by.benyaghlane.prices, 'none'); assert.equal(by.geant.prices, 'none');
-  assert.match(by.geant.note, /terms/); assert.match(by.benyaghlane.note, /three separate online shops/);
+  // Ben Yaghlane (28/12): the promotions of its online shop only — website prices, indicative, no dates
+  assert.deepEqual([by.benyaghlane.prices, by.benyaghlane.promos, by.benyaghlane.feed, by.benyaghlane.branches], ['indicative', 'online', 'benyaghlane', 'osm']);
+  assert.equal(by.geant.prices, 'none');
+  assert.match(by.geant.note, /terms/); assert.match(by.benyaghlane.note, /online shop.*no dates.*indicative/);
   list.push({ id: 'x' }); list[0].prices = 'changed';
   assert.equal(TS.sources.list().length, 7); assert.equal(TS.sources.get('aziza').prices, 'auto', 'copies');
   assert.equal(TS.sources.retailerOf('aziza'), 'aziza'); assert.equal(TS.sources.retailerOf('openprices'), '');

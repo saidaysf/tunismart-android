@@ -314,6 +314,7 @@ test('hosts(): the source registry the app allowlist and the CSP must agree with
   const h = NET.hosts();
   assert.deepEqual(h, {
     'btoc.azizacdn.com': { group: 'aziza', minIntervalMs: 1000, transport: 'cors' },
+    'api.tiktak.space': { group: 'benyaghlane', minIntervalMs: 2000, transport: 'cors' },
     'prices.openfoodfacts.org': { group: 'openprices', minIntervalMs: 2000, transport: 'cors' },
     'mg.tn': { group: 'mg', minIntervalMs: 3000, transport: 'native' },
     'www.carrefour.tn': { group: 'carrefour', minIntervalMs: 2000, transport: 'native' },

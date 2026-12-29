@@ -20,3 +20,7 @@
 .wp-row select.input { text-overflow: ellipsis; }
 /* (integration) "Open <shop> in the app" after a shop's "no price online" line, under the item's Prices and sources */
 .src-states .linkbtn[data-action="wp-open"] { padding: 0; font-size: 12px; }
+/* (29/12) a line read from a flyer's picture: its price and "was" price are checked and corrected before saving */
+.wp-edit { display: flex; gap: 8px; flex-wrap: wrap; }
+.wp-edit label { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 110px; }
+.wp-edit .input { width: 100%; }

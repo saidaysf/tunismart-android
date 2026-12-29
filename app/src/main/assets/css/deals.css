@@ -30,3 +30,21 @@
 .scn-num { font-size: 12px; color: var(--text2); margin-top: 4px; line-height: 1.5; overflow-wrap: break-word; word-wrap: break-word; }
 .scn-num strong { color: var(--text); }
 .scn-why { margin: 10px 0 0; line-height: 1.45; overflow-wrap: break-word; word-wrap: break-word; }
+
+/* Promotions (28/12): every promotion read, the household's first */
+.promo-summary .row.between { align-items: center; gap: 10px; }
+.promo-summary .row.between > div { min-width: 0; }
+.promo-list { padding-top: 4px; padding-bottom: 4px; }
+.promo-row { padding: 10px 0; border-top: 1px solid var(--line); }
+.promo-list > .promo-row:first-child, .promo-list > summary + .promo-row { border-top: 0; }
+.promo-row[hidden] { display: none; }
+.promo-top { display: flex; gap: 10px; justify-content: space-between; align-items: flex-start; }
+.promo-name { min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: break-word; word-wrap: break-word; }
+.promo-why { color: var(--green-ink); font-weight: 600; }
+.promo-price { text-align: right; display: flex; flex-direction: column; gap: 2px; flex: none; max-width: 45%; }
+.promo-row .chips { margin-top: 6px; }
+.promo-act { margin-top: 6px; }
+.promo-shop summary { padding: 10px 0; cursor: pointer; list-style: none; }
+.promo-shops { margin: 4px 0 6px; }
+.promo-cat { padding: 8px 0; border-top: 1px solid var(--line); align-items: center; gap: 10px; }
+.promo-cats > .promo-cat:first-of-type { border-top: 0; }

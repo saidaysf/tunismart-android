@@ -93,11 +93,17 @@
     var meta = [r.size || (r.sizeKnown ? r.sizeText : ''), r.brand, r.host].filter(Boolean).join(' · ');
     return '<div class="wp-row" data-key="' + k + '">' +
       '<label class="check-row wp-tick"><input type="checkbox" name="tick_' + k + '"' + (r.tick ? ' checked' : '') + '> <span class="wp-name">' + esc(r.name) + '</span></label>' +
-      '<div class="wp-price"><b>' + esc(U.dt(r.price)) + '</b>' + (r.oldPrice ? ' <span class="small muted">was <s>' + esc(U.dt(r.oldPrice)) + '</s> (the shop’s claim)</span>' : '') + '</div>' +
+      (r.picture
+        // (29/12) read from a picture: the person checks and corrects the numbers before saving
+        ? '<div class="wp-price wp-edit"><label class="small">Price (DT) <input class="input" name="price_' + k + '" inputmode="decimal" autocomplete="off" value="' + esc(Number(r.price).toFixed(3)) + '"></label>' +
+          '<label class="small">Was <input class="input" name="old_' + k + '" inputmode="decimal" autocomplete="off" placeholder="—" value="' + (r.oldPrice ? esc(Number(r.oldPrice).toFixed(3)) : '') + '"></label></div>'
+        : '<div class="wp-price"><b>' + esc(U.dt(r.price)) + '</b>' + (r.oldPrice ? ' <span class="small muted">was <s>' + esc(U.dt(r.oldPrice)) + '</s> (the shop’s claim)</span>' : '') + '</div>') +
       (meta ? '<div class="small muted wp-meta">' + esc(meta) + '</div>' : '') +
       '<div class="small wp-why ' + (r.why === 'sure' || r.why === 'ctx' ? 'ok' : 'check') + '">' + esc(WHY[r.why] || WHY.none) + '</div>' +
       (r.why === 'other' && r.openedFrom ? '<div class="small muted wp-meta">Opened from “' + esc(r.openedFrom) + '” — pick it below if this price is for it.</div>' : '') +
       (r.method === 'text' ? '<div class="small wp-why check">Read from the page’s text — check the price.</div>' : '') +
+      (r.picture ? '<div class="small wp-why check">Read from the picture of the page — check the name, the price and the product.</div>' +
+        (r.note || r.validTo ? '<div class="small muted wp-meta">' + esc([r.note, r.validTo ? 'until ' + (TS.prices && TS.prices.dayText ? TS.prices.dayText(r.validTo, new Date()) : r.validTo) : ''].filter(Boolean).join(' · ')) + '</div>' : '') : '') +
       '<div class="field"><label>Product</label><select class="input" name="pid_' + k + '">' + productOptions(r, products) + '</select></div>' +
       '<div class="field"><label>Shop</label><select class="input" name="shop_' + k + '">' + shopOptions(r, sellers) + '</select></div>' +
       '<div class="field"><label>Size</label><input class="input" name="size_' + k + '" value="' + esc(r.sizeText || '') + '" autocomplete="off" placeholder="e.g. 500 g, 1 L, 6 pcs, per kg">' +
@@ -113,7 +119,7 @@
       if (r.save !== last) {
         last = r.save;
         var s = saves[r.save];
-        h += '<div class="section-title wp-page">' + esc((s.host || 'Website') + (s.items.length > 1 ? ' · ' + s.items.length + ' prices' : '')) + '</div>';
+        h += '<div class="section-title wp-page">' + esc((s.picture ? 'Flyer page' + (s.host ? ' · ' + s.host : '') : (s.host || 'Website')) + (s.items.length > 1 ? ' · ' + s.items.length + ' prices' : '')) + '</div>';
       }
       h += rowHtml(r, products, sellers);
     });
@@ -137,17 +143,24 @@
   }
   UI.onSubmit('wp-save', function (f) {
     if (!review) { UI.closeSheet(); return; }
-    var d = UI.formData(f), picks = [], noProduct = 0, noShop = 0;
+    var d = UI.formData(f), picks = [], noProduct = 0, noShop = 0, noPrice = 0;
     review.rows.forEach(function (r) {
       if (!d['tick_' + r.key]) return;
       var pid = d['pid_' + r.key] || '', sid = d['shop_' + r.key] || '';
       if (!pid) noProduct++;
       if (!sid) noShop++;
-      picks.push({ key: r.key, productId: pid, sellerId: sid === '__new' ? '' : sid, size: d['size_' + r.key] || '' });
+      var pick = { key: r.key, productId: pid, sellerId: sid === '__new' ? '' : sid, size: d['size_' + r.key] || '' };
+      if (r.picture) {
+        pick.price = d['price_' + r.key] || ''; pick.oldPrice = d['old_' + r.key] || '';
+        var pv = Number(String(pick.price).replace(',', '.'));
+        if (!(pv > 0 && pv < 100000)) noPrice++;
+      }
+      picks.push(pick);
     });
     if (!picks.length) { UI.toast('Tick the prices to save, or Discard all'); return; }
     if (noProduct) { UI.toast('Choose the product of each ticked price'); return; }
     if (noShop) { UI.toast('Choose the shop of each ticked price'); return; }
+    if (noPrice) { UI.toast('Enter the price of each ticked line read from a picture'); return; }
     var res = W.save(picks, review.saves, review.rows.map(function (r) { return r.key; }));
     review = null;
     UI.closeSheet();
@@ -170,6 +183,9 @@
     if (!on()) return 0;
     var saves = W.take();
     if (saves.length) W.addPending(saves);
+    // (29/12) a page whose picture showed no price that could be read: said, rather than nothing happening
+    var empty = W.emptyPictures ? W.emptyPictures() : 0;
+    if (empty && !saves.length) UI.toast('No price could be read on the screen you saved — zoom in on the prices and tap Save price again', null, null, 7000);
     return saves.length;
   }
   function onResume() {
